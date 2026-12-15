@@ -1172,6 +1172,7 @@ $("exportCsvBtn")?.addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
   toast("CSV exportado");
 });
+
 /* =========================================================
    CARGA INICIAL DE HORAS Y FALTAS (DIC 7 – DIC 15)
    ========================================================= */
@@ -1244,16 +1245,15 @@ function seedInitialAttendanceFromImages() {
   ];
 
   for (const [day, idx, status, time, hrs] of entries) {
-    (state.attendance[day] ||= {})[idx] = { status, time };
-    if (status === "present" && hrs > 0) {
-      (state.hours[day] ||= {})[idx] = hrs;
-    }
+    applyAttendanceRecord(day, idx, status, time, status === "present" && hrs > 0 ? hrs : null, false);
   }
   persistLocal();
 }
+
 populateSelects();
 updateShiftClock();
 setInterval(updateShiftClock, 1000);
+seedInitialAttendanceFromImages();
 renderAll();
 pullCloud().then(() => renderAll()).catch(() => {});
 syncSheets(true);
