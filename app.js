@@ -124,7 +124,7 @@ function parseScore(raw, max = 100) {
 
 function parseHours(raw) {
   if (raw == null || raw === "") return null;
-  if (typeof raw === "number") return raw > 0 && raw <= 24 ? raw : null;
+  if (typeof raw === "number") return raw > 0 && raw <= 24 ? Number(raw.toFixed(2)) : null;
   const s = String(raw).trim();
   const hms = s.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/);
   if (hms) {
@@ -165,8 +165,12 @@ function parseDay(raw) {
 const emptyState = () => ({ attendance: {}, hours: {} });
 const emptySuite = () => ({ metrics: [], incidents: [], audits: [], quizzes: [] });
 const loadJson = (k, fb) => {
-  try { return JSON.parse(localStorage.getItem(k) || "null") ?? fb(); }
-  catch { return fb(); }
+  try {
+    const raw = localStorage.getItem(k);
+    return raw ? JSON.parse(raw) : fb();
+  } catch {
+    return fb();
+  }
 };
 
 let state = loadJson(ATT_KEY, emptyState);
@@ -177,9 +181,13 @@ let activeTab = "attendance";
 let toastTimer = null;
 
 function persistLocal() {
-  localStorage.setItem(ATT_KEY, JSON.stringify(state));
-  localStorage.setItem(SUITE_KEY, JSON.stringify(suiteState));
-  localStorage.setItem(DIRTY_KEY, JSON.stringify(dirty));
+  try {
+    localStorage.setItem(ATT_KEY, JSON.stringify(state));
+    localStorage.setItem(SUITE_KEY, JSON.stringify(suiteState));
+    localStorage.setItem(DIRTY_KEY, JSON.stringify(dirty));
+  } catch {
+    // Ignorar errores de cuota o modo privado en almacenamiento local
+  }
 }
 
 function toast(msg) {
@@ -230,7 +238,6 @@ const markDirty = (kind, key, deleted = false) => {
   if (!CLOUD) return;
   if (deleted) dirty[kind][key] = "deleted";
   else delete dirty[kind][key];
-  persistLocal();
 };
 
 const attRow = (day, idx) => ({
@@ -338,14 +345,20 @@ const effectiveHours = (day, idx) => {
   return h != null ? h : (getStatus(day, idx) === "present" ? MAX_HOURS : 0);
 };
 
-function setStatus(day, idx, status, customTime = null, fromSheet = false) {
+function applyAttendanceRecord(day, idx, status, customTime = null, hours = null, shouldRender = true) {
+  if (!ACTIVE_DAYS.includes(day) || idx < 0 || idx >= TRAINEES.length) return;
   state.attendance[day] ||= {};
+  state.hours[day] ||= {};
+
   if (status === "pending") {
     delete state.attendance[day][idx];
-    if (getHours(day, idx) == null) {
-      delete state.hours[day]?.[idx];
+    if (hours == null && getHours(day, idx) == null) {
+      delete state.hours[day][idx];
       markDirty("attendance", `${day}_${idx}`, true);
     } else {
+      if (hours != null) {
+        state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
+      }
       markDirty("attendance", `${day}_${idx}`);
     }
   } else {
@@ -355,19 +368,32 @@ function setStatus(day, idx, status, customTime = null, fromSheet = false) {
       ? (prev?.time || `${pad(now.getHours())}:${pad(now.getMinutes())}`)
       : null);
     state.attendance[day][idx] = { status, time };
-    if (status === "absent" && !fromSheet) {
-      delete state.hours[day]?.[idx];
+    if (status === "absent") {
+      delete state.hours[day][idx];
+    } else if (hours != null) {
+      state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
     }
     markDirty("attendance", `${day}_${idx}`);
   }
-  persistLocal();
-  renderAll();
+
+  if (Object.keys(state.attendance[day]).length === 0) delete state.attendance[day];
+  if (Object.keys(state.hours[day]).length === 0) delete state.hours[day];
+
+  if (shouldRender) {
+    persistLocal();
+    renderAll();
+  }
+}
+
+function setStatus(day, idx, status, customTime = null) {
+  applyAttendanceRecord(day, idx, status, customTime, null, true);
 }
 
 function setHours(day, idx, hours) {
   state.hours[day] ||= {};
   if (hours == null || Number.isNaN(hours)) {
     delete state.hours[day][idx];
+    if (Object.keys(state.hours[day]).length === 0) delete state.hours[day];
   } else {
     state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
     if (state.hours[day][idx] > 0 && getStatus(day, idx) === "pending") {
@@ -401,16 +427,24 @@ function parseCsv(text) {
   return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
+// Reemplaza cada gid por el GID real de la pestaña correspondiente en tu Google Sheet
 const SHEETS = {
   attendance: {
-    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    gid: "0",
+    who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
       if (t < 0) return null;
       const v = normText(r.estado || r.asistencia || r.status || "");
       const status = ["presente", "present", "asistio", "1", "si", "p"].includes(v) ? "present"
         : ["falta", "ausente", "absent", "falto", "0", "no", "f"].includes(v) ? "absent" : "pending";
       const tm = (r.hora || r.llegada || r.time || "").match(/(\d{1,2}:\d{2})/);
-      return { day: parseDay(r.dia || r.fecha), idx: t, status, time: tm ? tm[1].padStart(5, "0") : null, hours: parseHours(r.horas ?? r.hours) };
+      return {
+        day: parseDay(r.dia || r.fecha),
+        idx: t,
+        status,
+        time: tm ? tm[1].padStart(5, "0") : null,
+        hours: parseHours(r.horas ?? r.hours)
+      };
     }
   },
   metrics: {
@@ -445,7 +479,8 @@ const SHEETS = {
     }
   },
   incidents: {
-    gid: "0", who: r => r["operator id"] || r.operatorid || "",
+    gid: "0",
+    who: r => r["operator id"] || r.operatorid || "",
     map: (r, i, t) => {
       const op = r["operator id"] || r.operatorid || "";
       const esc_ = r["escalation [deprecated]"] || r.escalation || "";
@@ -466,7 +501,8 @@ const SHEETS = {
     }
   },
   audits: {
-    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    gid: "0",
+    who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
       const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
       if (t < 0 || score === null) return null;
@@ -477,7 +513,8 @@ const SHEETS = {
     }
   },
   quizzes: {
-    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    gid: "0",
+    who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
       const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
       if (t < 0 || score === null) return null;
@@ -490,7 +527,7 @@ const SHEETS = {
 };
 
 async function fetchSheetRows(gid) {
-  const res = await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}&t=${Date.now()}`);
+  const res = await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${encodeURIComponent(gid)}&t=${Date.now()}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
   if (/^\s*<!doctype html|<html/i.test(text)) throw new Error("Hoja no pública o gid inválido");
@@ -504,7 +541,7 @@ async function syncSheets(silent = false) {
   try {
     const entries = Object.entries(SHEETS);
     const results = await Promise.allSettled(entries.map(([, cfg]) => fetchSheetRows(cfg.gid)));
-    let okCount = 0, addedItems = 0;
+    let okCount = 0, addedItems = 0, stateChanged = false;
 
     results.forEach((res, i) => {
       const [key, cfg] = entries[i];
@@ -515,8 +552,18 @@ async function syncSheets(silent = false) {
       if (key === "attendance") {
         for (const item of mapped) {
           if (!ACTIVE_DAYS.includes(item.day)) continue;
-          if (item.status !== "pending") setStatus(item.day, item.idx, item.status, item.time, true);
-          if (item.hours != null) setHours(item.day, item.idx, item.hours);
+          const prevStatus = getStatus(item.day, item.idx);
+          const prevTime = getTime(item.day, item.idx);
+          const prevHours = getHours(item.day, item.idx);
+
+          const nextStatus = item.status !== "pending" ? item.status : prevStatus;
+          const nextTime = item.time || prevTime;
+          const nextHours = item.hours != null ? item.hours : prevHours;
+
+          if (nextStatus !== prevStatus || nextTime !== prevTime || nextHours !== prevHours) {
+            applyAttendanceRecord(item.day, item.idx, nextStatus, nextTime, nextHours, false);
+            stateChanged = true;
+          }
           addedItems++;
         }
       } else {
@@ -527,14 +574,18 @@ async function syncSheets(silent = false) {
           if (CLOUD) {
             merged.forEach(it => { delete dirty.suite[it.id]; });
           }
+          stateChanged = true;
           addedItems += mapped.length;
         }
       }
     });
 
-    persistLocal();
-    if (CLOUD) await pushDirty().catch(() => {});
-    renderAll();
+    if (stateChanged) {
+      persistLocal();
+      if (CLOUD) await pushDirty().catch(() => {});
+      renderAll();
+    }
+
     if (!silent) {
       toast(okCount ? `Sheets sincronizado (${addedItems} registros)` : "No se pudo leer ninguna pestaña de Sheets");
     }
@@ -726,6 +777,7 @@ function addItem(section, item, msg) {
 }
 
 function removeItem(section, id, msg) {
+  if (!suiteState[section]) return;
   suiteState[section] = suiteState[section].filter(x => x.id !== id);
   markDirty("suite", id, true);
   persistLocal();
@@ -1091,7 +1143,8 @@ $("hoursModalCancel")?.addEventListener("click", () => hoursModal?.close());
 document.addEventListener("click", e => {
   const btn = e.target.closest("button[data-del-sec]");
   if (!btn) return;
-  removeItem(btn.dataset.delSec, btn.dataset.delId, `${btn.dataset.delLabel[0].toUpperCase() + btn.dataset.delLabel.slice(1)} eliminado`);
+  const label = btn.dataset.delLabel || "registro";
+  removeItem(btn.dataset.delSec, btn.dataset.delId, `${label[0].toUpperCase() + label.slice(1)} eliminado`);
 });
 
 $("resetDayBtn")?.addEventListener("click", () => {
