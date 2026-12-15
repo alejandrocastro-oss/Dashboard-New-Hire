@@ -29,6 +29,19 @@ const DIRTY_KEY = "new_hire_dirty_v1";
 const CLOUD = true;
 const POLL_INTERVAL_MS = 3000;
 
+// Configura aquí una entrada por cada pestaña diaria de métricas en Google Sheets.
+// Cambia cada gid por el GID real de la pestaña de ese día.
+const SHEET_DAILY_METRICS = [
+  { day: 14, gid: "878931927", filterByAllowedEmails: false }
+  // { day: 15, gid: "0", filterByAllowedEmails: false },
+  // { day: 16, gid: "0", filterByAllowedEmails: false }
+];
+
+const METRIC_COLUMNS = [
+  { key: "reposition ap %", label: "Reposition AP %", pct: true },
+  { key: "route adherence", label: "Route Adherence", pct: true }
+];
+
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
   if (FESTIVOS_DIC.includes(d)) continue;
@@ -329,15 +342,12 @@ async function pullCloud() {
     if (r.hours != null) (nextState.hours[d] ||= {})[idx] = Number(r.hours);
   }
 
-  // Conserva cambios locales de asistencia que aún no estén en la nube o estén pendientes
   for (const [dStr, dayMap] of Object.entries(state.attendance || {})) {
     const d = Number(dStr);
     for (const [idxStr, rec] of Object.entries(dayMap || {})) {
       const idx = Number(idxStr);
-      if (dirty.attendance[`${d}_${idx}`]) {
-        if (rec && rec.status !== "pending") {
-          (nextState.attendance[d] ||= {})[idx] = rec;
-        }
+      if (dirty.attendance[`${d}_${idx}`] && rec && rec.status !== "pending") {
+        (nextState.attendance[d] ||= {})[idx] = rec;
       }
     }
   }
@@ -521,8 +531,52 @@ function parseCsv(text) {
   return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
+function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = false }) {
+  return {
+    section: "metrics",
+    day,
+    gid: String(gid),
+    who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
+    map: (r, i, t) => {
+      const email = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "")
+        .trim()
+        .toLowerCase();
+      if (filterByAllowedEmails && !isAllowedMetrics14Email(email)) return null;
+      if (t < 0) return null;
+
+      const entries = METRIC_COLUMNS
+        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
+        .filter(x => x.score !== null);
+
+      if (!entries.length) return null;
+
+      const avgScore = Number((entries.reduce((a, b) => a + b.score, 0) / entries.length).toFixed(1));
+      const catLabel = entries.length === 1 ? entries[0].label : "Reposition AP %";
+
+      const extraNotes = [
+        r["# deliveries"] !== "" && r["# deliveries"] != null ? `Deliveries: ${r["# deliveries"]}` : "",
+        r["# relocations"] !== "" && r["# relocations"] != null ? `Relocations: ${r["# relocations"]}` : "",
+        r["reposition dts"] !== "" && r["reposition dts"] != null ? `DTS: ${r["reposition dts"]}` : "",
+        r["repo. time to 1st movement"] !== "" && r["repo. time to 1st movement"] != null
+          ? `1st Move: ${r["repo. time to 1st movement"]}`
+          : ""
+      ].filter(Boolean);
+
+      return {
+        id: `gs_met_${day}_${i}`,
+        traineeIdx: t,
+        day,
+        category: catLabel,
+        score: avgScore,
+        note: [...entries.map(x => `${x.label}: ${x.score}`), ...extraNotes].join(" · ")
+      };
+    }
+  };
+}
+
 const SHEETS = {
   attendance: {
+    section: "attendance",
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -540,38 +594,11 @@ const SHEETS = {
       };
     }
   },
-  metrics: {
-    gid: "878931927",
-    who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
-    map: (r, i, t) => {
-      const email = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "").trim().toLowerCase();
-      if (!isAllowedMetrics14Email(email) || t < 0) return null;
-
-      const metricCols = [
-        { key: "ap %", label: "AP %", pct: true },
-        { key: "delivery ap %", label: "Delivery AP %", pct: true },
-        { key: "reposition ap %", label: "Reposition AP %", pct: true }
-      ];
-
-      const entries = metricCols
-        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
-        .filter(x => x.score !== null);
-
-      if (!entries.length) return null;
-
-      const avgScore = Number((entries.reduce((a, b) => a + b.score, 0) / entries.length).toFixed(1));
-      const catLabel = entries.length === 1 ? entries[0].label : "AP % (Promedio)";
-      return {
-        id: `gs_met_14_${i}`,
-        traineeIdx: t,
-        day: 14,
-        category: catLabel,
-        score: avgScore,
-        note: entries.map(x => `${x.label}: ${x.score}`).join(" · ")
-      };
-    }
-  },
+  ...Object.fromEntries(
+    SHEET_DAILY_METRICS.map(cfg => [`metrics_${cfg.day}`, buildDailyMetricSheetConfig(cfg)])
+  ),
   incidents: {
+    section: "incidents",
     gid: "0",
     who: r => r["operator id"] || r.operatorid || "",
     map: (r, i, t) => {
@@ -594,6 +621,7 @@ const SHEETS = {
     }
   },
   audits: {
+    section: "audits",
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -606,6 +634,7 @@ const SHEETS = {
     }
   },
   quizzes: {
+    section: "quizzes",
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -637,12 +666,12 @@ async function syncSheets(silent = false) {
     let okCount = 0, addedItems = 0, stateChanged = false;
 
     results.forEach((res, i) => {
-      const [key, cfg] = entries[i];
+      const [, cfg] = entries[i];
       if (res.status !== "fulfilled") return;
       okCount++;
       const mapped = res.value.map((r, idx) => cfg.map(r, idx, findTrainee(cfg.who(r)))).filter(Boolean);
 
-      if (key === "attendance") {
+      if (cfg.section === "attendance") {
         for (const item of mapped) {
           if (!ACTIVE_DAYS.includes(item.day)) continue;
           const prevStatus = getStatus(item.day, item.idx);
@@ -660,10 +689,17 @@ async function syncSheets(silent = false) {
           addedItems++;
         }
       } else {
-        const manual = suiteState[key].filter(x => !String(x.id).startsWith("gs_"));
-        const merged = [...manual, ...mapped];
-        if (JSON.stringify(merged) !== JSON.stringify(suiteState[key])) {
-          suiteState[key] = merged;
+        const sec = cfg.section;
+        const prefix = sec === "metrics" && cfg.day != null ? `gs_met_${cfg.day}_` : null;
+        const kept = suiteState[sec].filter(x => {
+          const idStr = String(x.id);
+          if (!idStr.startsWith("gs_")) return true;
+          if (prefix) return !idStr.startsWith(prefix);
+          return false;
+        });
+        const merged = [...kept, ...mapped];
+        if (JSON.stringify(merged) !== JSON.stringify(suiteState[sec])) {
+          suiteState[sec] = merged;
           merged.forEach(it => markDirty("suite", it.id));
           stateChanged = true;
           addedItems += mapped.length;
@@ -936,7 +972,7 @@ function renderMetrics() {
   }
 
   const search = normText($("metricSearch")?.value || "");
-  const rows = [...filtered].reverse().filter(m => !search || normText(`${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note}`).includes(search));
+  const rows = [...filtered].reverse().filter(m => !search || normText(`${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note} ${dayLabel(m.day)}`).includes(search));
   if ($("metricsCount")) $("metricsCount").textContent = `${rows.length} ${rows.length === 1 ? "registro" : "registros"}`;
   fillTable("#metricsTable", 6, rows.map(m => `<tr>
     <td>${dayLabel(m.day)}</td><td>${esc(TRAINEES[m.traineeIdx] || "—")}</td><td>${esc(m.category)}</td>
