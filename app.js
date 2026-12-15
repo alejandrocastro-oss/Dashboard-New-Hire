@@ -27,6 +27,7 @@ const SUITE_KEY = "new_hire_serve_suite_v1";
 const DIRTY_KEY = "new_hire_dirty_v1";
 
 const CLOUD = true;
+const POLL_INTERVAL_MS = 6000;
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
@@ -176,9 +177,13 @@ const loadJson = (k, fb) => {
 let state = loadJson(ATT_KEY, emptyState);
 let suiteState = loadJson(SUITE_KEY, emptySuite);
 let dirty = loadJson(DIRTY_KEY, () => ({ attendance: {}, suite: {} }));
+dirty.attendance ||= {};
+dirty.suite ||= {};
+
 let activeDay = defaultDay();
 let activeTab = "attendance";
 let toastTimer = null;
+let cloudQueue = Promise.resolve();
 
 function persistLocal() {
   try {
@@ -197,6 +202,11 @@ function toast(msg) {
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function enqueueCloudTask(fn) {
+  cloudQueue = cloudQueue.then(fn, fn);
+  return cloudQueue;
 }
 
 /* =========================================================
@@ -237,7 +247,7 @@ async function sbDelete(table, query) {
 const markDirty = (kind, key, deleted = false) => {
   if (!CLOUD) return;
   if (deleted) dirty[kind][key] = "deleted";
-  else delete dirty[kind][key];
+  else dirty[kind][key] = "upsert";
 };
 
 const attRow = (day, idx) => ({
@@ -258,6 +268,7 @@ const suiteRow = (section, item) => ({
 
 async function pushDirty() {
   if (!CLOUD) return;
+
   for (const k of Object.keys(dirty.attendance)) {
     const v = dirty.attendance[k];
     const [day, idx] = k.split("_").map(Number);
@@ -268,12 +279,17 @@ async function pushDirty() {
     }
     delete dirty.attendance[k];
   }
+
   const delIds = Object.entries(dirty.suite).filter(([, v]) => v === "deleted").map(([id]) => id);
   if (delIds.length) {
     await sbDelete("suite_items", `?id=in.(${delIds.map(id => `"${id.replace(/"/g, "")}"`).join(",")})`);
   }
+
+  const dirtySuiteIds = new Set(
+    Object.entries(dirty.suite).filter(([, v]) => v === "upsert").map(([id]) => id)
+  );
   const upserts = Object.keys(suiteState).flatMap(sec =>
-    suiteState[sec].filter(it => !dirty.suite[it.id]).map(it => suiteRow(sec, it))
+    suiteState[sec].filter(it => dirtySuiteIds.has(it.id)).map(it => suiteRow(sec, it))
   );
   for (let i = 0; i < upserts.length; i += 200) {
     await sbUpsert("suite_items", upserts.slice(i, i + 200), "id");
@@ -285,39 +301,103 @@ async function pushDirty() {
 function syncSave(onDoneMsg = null) {
   persistLocal();
   if (!CLOUD) return;
-  pushDirty()
-    .then(() => { if (onDoneMsg) toast(onDoneMsg); })
-    .catch(() => { if (onDoneMsg) toast(`${onDoneMsg} (guardado local; sin conexión a nube)`); });
+  return enqueueCloudTask(async () => {
+    try {
+      await pushDirty();
+      if (onDoneMsg) toast(onDoneMsg);
+    } catch {
+      if (onDoneMsg) toast(`${onDoneMsg} (guardado local; reintentando en nube)`);
+    }
+  });
 }
 
 async function pullCloud() {
   if (!CLOUD) return;
-  await pushDirty();
   const [attRows, suiteRows] = await Promise.all([
     sbGet("attendance", "?select=day,trainee_idx,status,time,hours"),
     sbGet("suite_items", "?select=id,section,payload")
   ]);
+
   const nextState = emptyState();
   for (const r of attRows) {
     const d = Number(r.day), idx = Number(r.trainee_idx);
     if (!ACTIVE_DAYS.includes(d) || idx < 0 || idx >= TRAINEES.length) continue;
+    if (dirty.attendance[`${d}_${idx}`]) continue;
     if (r.status && r.status !== "pending") {
       (nextState.attendance[d] ||= {})[idx] = { status: r.status, time: r.time || null };
     }
     if (r.hours != null) (nextState.hours[d] ||= {})[idx] = Number(r.hours);
   }
+
+  // Conserva cambios locales de asistencia que aún no estén en la nube o estén pendientes
+  for (const [dStr, dayMap] of Object.entries(state.attendance || {})) {
+    const d = Number(dStr);
+    for (const [idxStr, rec] of Object.entries(dayMap || {})) {
+      const idx = Number(idxStr);
+      if (dirty.attendance[`${d}_${idx}`]) {
+        if (rec && rec.status !== "pending") {
+          (nextState.attendance[d] ||= {})[idx] = rec;
+        }
+      }
+    }
+  }
+  for (const [dStr, hrsMap] of Object.entries(state.hours || {})) {
+    const d = Number(dStr);
+    for (const [idxStr, h] of Object.entries(hrsMap || {})) {
+      const idx = Number(idxStr);
+      if (dirty.attendance[`${d}_${idx}`] && h != null) {
+        (nextState.hours[d] ||= {})[idx] = h;
+      }
+    }
+  }
+
   const nextSuite = emptySuite();
   for (const r of suiteRows) {
     if (!nextSuite[r.section] || dirty.suite[r.id] === "deleted") continue;
     nextSuite[r.section].push({ ...r.payload, id: r.id });
   }
-  if (Object.keys(nextState.attendance).length > 0 || Object.keys(nextState.hours).length > 0) {
+  for (const sec of Object.keys(suiteState)) {
+    for (const it of suiteState[sec]) {
+      if (dirty.suite[it.id] === "upsert" && !nextSuite[sec].some(x => x.id === it.id)) {
+        nextSuite[sec].push(it);
+      }
+    }
+  }
+
+  if (attRows.length > 0 || Object.keys(dirty.attendance).length > 0) {
     state = nextState;
   }
-  if (Object.values(nextSuite).some(arr => arr.length > 0)) {
+  if (suiteRows.length > 0 || Object.keys(dirty.suite).length > 0) {
     suiteState = nextSuite;
   }
   persistLocal();
+}
+
+function syncRealtimeCloud() {
+  if (!CLOUD) return Promise.resolve();
+  return enqueueCloudTask(async () => {
+    try {
+      await pushDirty();
+      await pullCloud();
+      renderAll();
+    } catch {
+      // Mantiene estado local si falla temporalmente la red
+    }
+  });
+}
+
+function startRealtimePolling(intervalMs = POLL_INTERVAL_MS) {
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      syncRealtimeCloud();
+    }
+  }, intervalMs);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      syncRealtimeCloud();
+    }
+  });
 }
 
 /* =========================================================
@@ -441,7 +521,6 @@ function parseCsv(text) {
   return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
-// Reemplaza cada gid por el GID real de la pestaña correspondiente en tu Google Sheet
 const SHEETS = {
   attendance: {
     gid: "0",
@@ -585,9 +664,7 @@ async function syncSheets(silent = false) {
         const merged = [...manual, ...mapped];
         if (JSON.stringify(merged) !== JSON.stringify(suiteState[key])) {
           suiteState[key] = merged;
-          if (CLOUD) {
-            merged.forEach(it => { delete dirty.suite[it.id]; });
-          }
+          merged.forEach(it => markDirty("suite", it.id));
           stateChanged = true;
           addedItems += mapped.length;
         }
@@ -596,7 +673,7 @@ async function syncSheets(silent = false) {
 
     if (stateChanged) {
       renderAll();
-      syncSave();
+      await syncSave();
     }
 
     if (!silent) {
@@ -1273,12 +1350,16 @@ async function bootApp() {
 
   if (CLOUD) {
     try {
-      await pullCloud();
+      await enqueueCloudTask(async () => {
+        await pushDirty();
+        await pullCloud();
+      });
       seedInitialAttendanceFromImages();
       renderAll();
     } catch {
       // Mantiene datos locales si Supabase aún no tiene tablas o está inaccesible
     }
+    startRealtimePolling(POLL_INTERVAL_MS);
   }
   syncSheets(true);
 }
