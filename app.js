@@ -27,7 +27,7 @@ const SUITE_KEY = "new_hire_serve_suite_v1";
 const DIRTY_KEY = "new_hire_dirty_v1";
 
 const CLOUD = true;
-const POLL_INTERVAL_MS = 6000;
+const POLL_INTERVAL_MS = 3000;
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
