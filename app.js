@@ -26,7 +26,7 @@ const ATT_KEY = "new_hire_attendance_dec_v1";
 const SUITE_KEY = "new_hire_serve_suite_v1";
 const DIRTY_KEY = "new_hire_dirty_v1";
 
-const CLOUD = false;
+const CLOUD = true;
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
@@ -282,6 +282,14 @@ async function pushDirty() {
   persistLocal();
 }
 
+function syncSave(onDoneMsg = null) {
+  persistLocal();
+  if (!CLOUD) return;
+  pushDirty()
+    .then(() => { if (onDoneMsg) toast(onDoneMsg); })
+    .catch(() => { if (onDoneMsg) toast(`${onDoneMsg} (guardado local; sin conexión a nube)`); });
+}
+
 async function pullCloud() {
   if (!CLOUD) return;
   await pushDirty();
@@ -303,8 +311,12 @@ async function pullCloud() {
     if (!nextSuite[r.section] || dirty.suite[r.id] === "deleted") continue;
     nextSuite[r.section].push({ ...r.payload, id: r.id });
   }
-  state = nextState;
-  suiteState = nextSuite;
+  if (Object.keys(nextState.attendance).length > 0 || Object.keys(nextState.hours).length > 0) {
+    state = nextState;
+  }
+  if (Object.values(nextSuite).some(arr => arr.length > 0)) {
+    suiteState = nextSuite;
+  }
   persistLocal();
 }
 
@@ -380,8 +392,8 @@ function applyAttendanceRecord(day, idx, status, customTime = null, hours = null
   if (Object.keys(state.hours[day]).length === 0) delete state.hours[day];
 
   if (shouldRender) {
-    persistLocal();
     renderAll();
+    syncSave();
   }
 }
 
@@ -391,18 +403,20 @@ function setStatus(day, idx, status, customTime = null) {
 
 function setHours(day, idx, hours) {
   state.hours[day] ||= {};
+  state.attendance[day] ||= {};
   if (hours == null || Number.isNaN(hours)) {
     delete state.hours[day][idx];
     if (Object.keys(state.hours[day]).length === 0) delete state.hours[day];
   } else {
     state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
     if (state.hours[day][idx] > 0 && getStatus(day, idx) === "pending") {
-      (state.attendance[day] ||= {})[idx] = { status: "present", time: null };
+      state.attendance[day][idx] = { status: "present", time: getTime(day, idx) || "14:30:00" };
     }
   }
+  if (Object.keys(state.attendance[day]).length === 0) delete state.attendance[day];
   markDirty("attendance", `${day}_${idx}`);
-  persistLocal();
   renderAll();
+  syncSave();
 }
 
 function parseCsv(text) {
@@ -437,12 +451,12 @@ const SHEETS = {
       const v = normText(r.estado || r.asistencia || r.status || "");
       const status = ["presente", "present", "asistio", "1", "si", "p"].includes(v) ? "present"
         : ["falta", "ausente", "absent", "falto", "0", "no", "f"].includes(v) ? "absent" : "pending";
-      const tm = (r.hora || r.llegada || r.time || "").match(/(\d{1,2}:\d{2})/);
+      const tm = (r.hora || r.llegada || r.time || "").match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
       return {
         day: parseDay(r.dia || r.fecha),
         idx: t,
         status,
-        time: tm ? tm[1].padStart(5, "0") : null,
+        time: tm ? tm[1] : null,
         hours: parseHours(r.horas ?? r.hours)
       };
     }
@@ -581,9 +595,8 @@ async function syncSheets(silent = false) {
     });
 
     if (stateChanged) {
-      persistLocal();
-      if (CLOUD) await pushDirty().catch(() => {});
       renderAll();
+      syncSave();
     }
 
     if (!silent) {
@@ -709,10 +722,14 @@ function renderAttendance() {
         rowSum += h;
         dayTotals[d] += h;
         const cls = st === "present" ? "cell-present" : st === "absent" ? "cell-absent" : "cell-empty";
-        const sym = st === "present" ? "✓" : st === "absent" ? "✕" : "·";
-        const hTxt = h > 0 ? `<span class="cell-hours">${h}h</span>` : "";
-        const tip = `${name} · ${dayLabel(d)} · ${st}${tm ? ` (${tm})` : ""} · ${h}h (clic para editar horas)`;
-        return `<td class="editable-cell ${cls}" data-day="${d}" data-idx="${idx}" title="${esc(tip)}">${sym}${hTxt}</td>`;
+        const hFmt = Number(h).toFixed(1);
+        const cellContent = st === "present"
+          ? `${tm ? `${esc(tm)} ` : ""}<span class="cell-hours">(${hFmt}h)</span>`
+          : st === "absent"
+            ? "Falta"
+            : "—";
+        const tip = `${name} · ${dayLabel(d)} · ${st}${tm ? ` (${tm})` : ""} · ${hFmt}h (clic para editar horas)`;
+        return `<td class="editable-cell ${cls}" data-day="${d}" data-idx="${idx}" title="${esc(tip)}">${cellContent}</td>`;
       }).join("");
       grandTotal += rowSum;
       return `<tr><td>${esc(name)}</td>${cells}<td class="row-total-hours">${Number(rowSum.toFixed(1))}h</td></tr>`;
@@ -771,18 +788,16 @@ function addItem(section, item, msg) {
   item.id = item.id || `${section}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   suiteState[section].push(item);
   markDirty("suite", item.id);
-  persistLocal();
   renderAll();
-  if (msg) toast(msg);
+  syncSave(msg);
 }
 
 function removeItem(section, id, msg) {
   if (!suiteState[section]) return;
   suiteState[section] = suiteState[section].filter(x => x.id !== id);
   markDirty("suite", id, true);
-  persistLocal();
   renderAll();
-  if (msg) toast(msg);
+  syncSave(msg);
 }
 
 const delBtn = (sec, item, label) => String(item.id).startsWith("gs_")
@@ -1129,7 +1144,7 @@ $("hoursModalForm")?.addEventListener("submit", e => {
     setHours(day, idx, n);
   }
   hoursModal?.close();
-  toast("Horas actualizadas");
+  toast("Horas guardadas y enviadas a la nube");
 });
 
 $("hoursModalClear")?.addEventListener("click", () => {
@@ -1151,9 +1166,8 @@ $("resetDayBtn")?.addEventListener("click", () => {
   delete state.attendance[activeDay];
   delete state.hours[activeDay];
   TRAINEES.forEach((_, idx) => markDirty("attendance", `${activeDay}_${idx}`, true));
-  persistLocal();
   renderAll();
-  toast(`Se limpió ${dayLabel(activeDay)}`);
+  syncSave(`Se limpió ${dayLabel(activeDay)}`);
 });
 
 $("exportCsvBtn")?.addEventListener("click", () => {
@@ -1250,10 +1264,23 @@ function seedInitialAttendanceFromImages() {
   persistLocal();
 }
 
-populateSelects();
-updateShiftClock();
-setInterval(updateShiftClock, 1000);
-seedInitialAttendanceFromImages();
-renderAll();
-pullCloud().then(() => renderAll()).catch(() => {});
-syncSheets(true);
+async function bootApp() {
+  populateSelects();
+  updateShiftClock();
+  setInterval(updateShiftClock, 1000);
+  seedInitialAttendanceFromImages();
+  renderAll();
+
+  if (CLOUD) {
+    try {
+      await pullCloud();
+      seedInitialAttendanceFromImages();
+      renderAll();
+    } catch {
+      // Mantiene datos locales si Supabase aún no tiene tablas o está inaccesible
+    }
+  }
+  syncSheets(true);
+}
+
+bootApp();
