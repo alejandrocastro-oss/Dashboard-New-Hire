@@ -12,13 +12,13 @@ const TRAINEES = [
 ];
 
 const SUPABASE_URL = "https://drrlvoitobzhxkfgfpvl.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-"; // pública: requiere RLS activo en Supabase
+const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-";
 const SHEET_ID = "1J3nTbYewUffMjQ5OHSFtZtMwU5IMCIv2yTqCEFwNDGc";
 const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
 const YEAR = new Date().getFullYear();
 const FESTIVOS_DIC = [24, 25];
-const EXCLUDE_WEEKENDS = false; // true = omite sábados y domingos del calendario
-const SHEET_DATE_DMY = true;   // true: 08/12/2026 = 8 de diciembre; false: formato MM/DD
+const EXCLUDE_WEEKENDS = false;
+const SHEET_DATE_DMY = true;
 const PASS_AUDIT = 85;
 const PASS_QUIZ = 80;
 
@@ -26,7 +26,7 @@ const ATT_KEY = "new_hire_attendance_dec_v1";
 const SUITE_KEY = "new_hire_serve_suite_v1";
 const DIRTY_KEY = "new_hire_dirty_v1";
 
-const CLOUD = SUPABASE_URL.startsWith("https://") && SUPABASE_ANON_KEY.length > 10;
+const CLOUD = false;
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
@@ -414,7 +414,7 @@ const SHEETS = {
     }
   },
   metrics: {
-    gid: "878931927", // cámbialo al gid exacto de "Metricas 14 de Diciembre"
+    gid: "878931927",
     who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
     map: (r, i, t) => {
       const email = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "").trim().toLowerCase();
