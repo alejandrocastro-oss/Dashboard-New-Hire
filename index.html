@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>New Hire Serve · Centro de control</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+
+    <header class="hero">
+      <div class="hero-main">
+        <h1>New Hire Serve · Centro de control</h1>
+        <p>Asistencia del 7 al 29 de diciembre (sin 24 y 25), métricas, incidentes, auditorías y quizzes de la cohorte.</p>
+
+        <div class="shift" id="shiftStrip" aria-label="Avance del turno de hoy">
+          <div class="shift-head">
+            <span>Turno 14:30 a 22:30</span>
+            <strong id="shiftLabel">—</strong>
+          </div>
+          <div class="shift-track">
+            <div class="shift-fill"></div>
+            <div class="shift-now"></div>
+          </div>
+          <div class="shift-ticks"><span>14:30</span><span>18:30</span><span>22:30</span></div>
+        </div>
+      </div>
+
+      <div class="ring-wrap" aria-live="polite">
+        <div class="ring" role="img" aria-label="Asistencia del día">
+          <div class="ring-center">
+            <strong id="ringNum">0/0</strong>
+            <span>presentes</span>
+          </div>
+        </div>
+        <ul class="ring-legend">
+          <li><i class="dot dot-present"></i><span id="ringPresent">0 asistencias</span></li>
+          <li><i class="dot dot-absent"></i><span id="ringAbsent">0 faltas</span></li>
+          <li><i class="dot dot-pending"></i><span id="ringPending">0 pendientes</span></li>
+        </ul>
+      </div>
+    </header>
+
+    <div class="toolbar controls">
+      <div class="control-field">
+        <label for="daySelect">Día activo</label>
+        <select id="daySelect"></select>
+      </div>
+      <div class="toolbar-actions">
+        <button class="btn-secondary" id="syncSheetsBtn" type="button" title="Sincronizar Google Sheets ahora">↻ Sincronizar Sheets</button>
+        <button class="btn-secondary" id="resetDayBtn" type="button">Reiniciar día</button>
+        <button class="btn-primary" id="exportCsvBtn" type="button">Exportar CSV</button>
+      </div>
+    </div>
+
+    <nav class="tabs-bar" role="tablist" aria-label="Secciones del dashboard">
+      <button class="tab-btn active" type="button" role="tab" id="tabbtn-attendance" aria-controls="tab-attendance" aria-selected="true" data-tab="attendance">📋 Asistencia y horas</button>
+      <button class="tab-btn" type="button" role="tab" id="tabbtn-metrics" aria-controls="tab-metrics" aria-selected="false" data-tab="metrics">📈 Métricas</button>
+      <button class="tab-btn" type="button" role="tab" id="tabbtn-incidents" aria-controls="tab-incidents" aria-selected="false" data-tab="incidents">⚠️ Incidentes</button>
+      <button class="tab-btn" type="button" role="tab" id="tabbtn-audits" aria-controls="tab-audits" aria-selected="false" data-tab="audits">🔍 Auditorías</button>
+      <button class="tab-btn" type="button" role="tab" id="tabbtn-quizzes" aria-controls="tab-quizzes" aria-selected="false" data-tab="quizzes">📝 Quizzes</button>
+      <button class="tab-btn" type="button" role="tab" id="tabbtn-summary" aria-controls="tab-summary" aria-selected="false" data-tab="summary">👥 Resumen general</button>
+    </nav>
+
+    <!-- ASISTENCIA -->
+    <div class="tab-panel active" id="tab-attendance" role="tabpanel" aria-labelledby="tabbtn-attendance">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">Total de new hires</div>
+          <div class="kpi-value" id="kpiTotal">—</div>
+          <div class="kpi-sub">Cohorte activa en programa</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Asistencias del día</div>
+          <div class="kpi-value kpi-success" id="kpiPresent">0</div>
+          <div class="kpi-sub" id="kpiPresentPct">0% del grupo</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Faltas del día</div>
+          <div class="kpi-value kpi-danger" id="kpiAbsent">0</div>
+          <div class="kpi-sub" id="kpiPending">— pendientes por marcar</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Primera llegada</div>
+          <div class="kpi-value kpi-time" id="kpiFirstTime">—</div>
+          <div class="kpi-sub" id="kpiDayLabel">Día seleccionado</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Marcaje del día</h2>
+          <span class="badge-info">Toca ✓ al llegar o ✕ si falta</span>
+        </div>
+        <div class="roster-grid" id="rosterGrid"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Calendario de llegadas y faltas</h2>
+          <span class="badge-info">Sin 24 y 25 de diciembre · clic en una celda para editar la hora</span>
+        </div>
+        <div class="table-wrap">
+          <table id="calendarTable"><thead></thead><tbody></tbody></table>
+        </div>
+      </section>
+    </div>
+
+    <!-- MÉTRICAS -->
+    <div class="tab-panel" id="tab-metrics" role="tabpanel" aria-labelledby="tabbtn-metrics">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio del grupo</div>
+          <div class="kpi-value kpi-accent" id="kpiMetricAvg">—</div>
+          <div class="kpi-sub">Escala de 0 a 100</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Registros de métricas</div>
+          <div class="kpi-value" id="kpiMetricCount">0</div>
+          <div class="kpi-sub">Sheets y captura manual</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Mejor promedio</div>
+          <div class="kpi-value kpi-success" id="kpiMetricTop">—</div>
+          <div class="kpi-sub" id="kpiMetricTopSub">Sin datos aún</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tendencia reciente</div>
+          <div class="kpi-value kpi-time" id="kpiMetricTrend">—</div>
+          <div class="kpi-sub">Últimos dos registros del filtro</div>
+        </div>
+      </section>
+
+      <div class="two-col-grid">
+        <section class="panel">
+          <div class="panel-header"><h2>Registrar métrica</h2><span class="badge-info">0 a 100</span></div>
+          <form id="metricForm" class="form-grid">
+            <div class="form-group"><label for="metricTrainee">New hire</label><select id="metricTrainee" required></select></div>
+            <div class="form-group"><label for="metricDay">Día</label><select id="metricDay"></select></div>
+            <div class="form-group"><label for="metricCategory">Métrica</label><input type="text" id="metricCategory" placeholder="Ej. Completion %" required /></div>
+            <div class="form-group"><label for="metricScore">Puntaje (0–100)</label><input type="number" id="metricScore" min="0" max="100" step="0.1" placeholder="Ej. 92.5" required /></div>
+            <div class="form-group full-span"><label for="metricNote">Nota</label><input type="text" id="metricNote" placeholder="Opcional: observación del desempeño" /></div>
+            <div class="form-actions full-span"><button class="btn-primary" type="submit">Guardar métrica</button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Tendencia</h2>
+            <div class="inline-controls">
+              <select id="chartTraineeFilter" aria-label="Filtrar por new hire"></select>
+              <select id="chartMetricFilter" aria-label="Filtrar por métrica"><option value="ALL">Todas las métricas</option></select>
+            </div>
+          </div>
+          <div id="metricTrendChartContainer" class="chart-box"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header"><h2>Historial de métricas</h2><span class="badge-info" id="metricsHistoryCount">0 registros</span></div>
+        <div class="table-wrap">
+          <table class="data-table" id="metricsTable">
+            <thead><tr><th>Día</th><th>New hire</th><th>Métrica</th><th>Puntaje</th><th>Nota</th><th>Acción</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+<!-- INCIDENTES -->
+    <div class="tab-panel" id="tab-incidents" role="tabpanel" aria-labelledby="tabbtn-incidents">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">Total de incidentes</div>
+          <div class="kpi-value kpi-danger" id="kpiIncidentsTotal">0</div>
+          <div class="kpi-sub">Sheets y captura manual</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">SOP Violation</div>
+          <div class="kpi-value kpi-danger" id="kpiIncidentsSopYes">0</div>
+          <div class="kpi-sub">Marcados como Yes</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">No SOP Violation</div>
+          <div class="kpi-value kpi-success" id="kpiIncidentsSopNo">0</div>
+          <div class="kpi-sub">Marcados como No</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">New hires con incidentes</div>
+          <div class="kpi-value kpi-time" id="kpiIncidentsTrainees">—</div>
+          <div class="kpi-sub">Cobertura de reportes</div>
+        </div>
+      </section>
+
+      <div class="two-col-grid">
+        <section class="panel">
+          <div class="panel-header"><h2>Reportar incidente</h2><span class="badge-info">Respaldo de Sheets</span></div>
+          <form id="incidentForm" class="form-grid">
+            <div class="form-group"><label for="incidentTrainee">New hire</label><select id="incidentTrainee" required></select></div>
+            <div class="form-group"><label for="incidentDay">Día</label><select id="incidentDay"></select></div>
+            <div class="form-group"><label for="incidentType">Tipo (ERP criteria)</label><input type="text" id="incidentType" placeholder="Ej. Supervisor Performance" required /></div>
+            <div class="form-group">
+              <label for="incidentSop">SOP Violation</label>
+              <select id="incidentSop"><option value="No">No</option><option value="Yes">Yes</option></select>
+            </div>
+            <div class="form-group full-span"><label for="incidentDesc">Clave y detalle</label><input type="text" id="incidentDesc" placeholder="Ej. RFLEET-760971 · Detalle del incidente" required /></div>
+            <div class="form-actions full-span"><button class="btn-primary" type="submit">Registrar incidente</button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Incidentes por new hire</h2>
+            <select id="incidentFilterTrainee" aria-label="Filtrar incidentes por new hire"><option value="ALL">Todos los trainees</option></select>
+          </div>
+          <div id="incidentBarsContainer" class="bars-list"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header"><h2>Bitácora de incidentes</h2><span class="badge-info" id="incidentsLogCount">0 incidentes</span></div>
+        <div class="table-wrap">
+          <table class="data-table" id="incidentsTable">
+            <thead><tr><th>Día</th><th>New hire</th><th>Tipo</th><th>SOP Violation</th><th>Clave / Detalle</th><th>Acción</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <!-- AUDITORÍAS -->
+    <div class="tab-panel" id="tab-audits" role="tabpanel" aria-labelledby="tabbtn-audits">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio de auditorías</div>
+          <div class="kpi-value kpi-success" id="kpiAuditAvg">—</div>
+          <div class="kpi-sub">Calificación promedio</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Auditorías realizadas</div>
+          <div class="kpi-value" id="kpiAuditCount">0</div>
+          <div class="kpi-sub">Sheets y captura manual</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Aprobadas (85% o más)</div>
+          <div class="kpi-value kpi-success" id="kpiAuditPassed">0</div>
+          <div class="kpi-sub" id="kpiAuditPassRate">0% tasa de aprobación</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Por debajo de la meta</div>
+          <div class="kpi-value kpi-danger" id="kpiAuditBelow">0</div>
+          <div class="kpi-sub">Requieren coaching</div>
+        </div>
+      </section>
+
+      <div class="two-col-grid">
+        <section class="panel">
+          <div class="panel-header"><h2>Nueva auditoría</h2><span class="badge-info">Calidad</span></div>
+          <form id="auditForm" class="form-grid">
+            <div class="form-group"><label for="auditTrainee">New hire</label><select id="auditTrainee" required></select></div>
+            <div class="form-group"><label for="auditDay">Día</label><select id="auditDay"></select></div>
+            <div class="form-group"><label for="auditArea">Área auditada</label><input type="text" id="auditArea" value="Auditoría General" required /></div>
+            <div class="form-group"><label for="auditScore">Calificación (0–100)</label><input type="number" id="auditScore" min="0" max="100" step="0.1" placeholder="Ej. 95" required /></div>
+            <div class="form-group full-span"><label for="auditFeedback">Hallazgos</label><input type="text" id="auditFeedback" placeholder="Puntos fuertes o áreas de oportunidad" /></div>
+            <div class="form-actions full-span"><button class="btn-primary" type="submit">Guardar auditoría</button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header"><h2>Tendencia de auditorías</h2><span class="badge-info">Últimas 12</span></div>
+          <div id="auditTrendChartContainer" class="chart-box"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header"><h2>Registro de auditorías</h2><span class="badge-info" id="auditsLogCount">0 auditorías</span></div>
+        <div class="table-wrap">
+          <table class="data-table" id="auditsTable">
+            <thead><tr><th>Día</th><th>New hire</th><th>Área</th><th>Calificación</th><th>Estado</th><th>Hallazgos</th><th>Acción</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- QUIZZES -->
+    <div class="tab-panel" id="tab-quizzes" role="tabpanel" aria-labelledby="tabbtn-quizzes">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio de quizzes</div>
+          <div class="kpi-value kpi-accent" id="kpiQuizAvg">—</div>
+          <div class="kpi-sub">Puntaje promedio</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Quizzes aplicados</div>
+          <div class="kpi-value" id="kpiQuizCount">0</div>
+          <div class="kpi-sub">Sheets y captura manual</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Aprobados (80 o más)</div>
+          <div class="kpi-value kpi-success" id="kpiQuizPassed">0</div>
+          <div class="kpi-sub" id="kpiQuizPassRate">0% aprobación</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Reprobados (menos de 80)</div>
+          <div class="kpi-value kpi-danger" id="kpiQuizFailed">0</div>
+          <div class="kpi-sub">Refuerzo pendiente</div>
+        </div>
+      </section>
+
+      <div class="two-col-grid">
+        <section class="panel">
+          <div class="panel-header"><h2>Registrar quiz</h2><span class="badge-info">Evaluaciones</span></div>
+          <form id="quizForm" class="form-grid">
+            <div class="form-group"><label for="quizTrainee">New hire</label><select id="quizTrainee" required></select></div>
+            <div class="form-group"><label for="quizDay">Día</label><select id="quizDay"></select></div>
+            <div class="form-group"><label for="quizTitle">Quiz o módulo</label><input type="text" id="quizTitle" placeholder="Ej. Quiz módulo 1" required /></div>
+            <div class="form-group"><label for="quizScore">Calificación (0–100)</label><input type="number" id="quizScore" min="0" max="100" step="0.1" placeholder="Ej. 88" required /></div>
+            <div class="form-group full-span"><label for="quizNotes">Notas</label><input type="text" id="quizNotes" placeholder="Opcional: temas a reforzar" /></div>
+            <div class="form-actions full-span"><button class="btn-primary" type="submit">Guardar quiz</button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header"><h2>Promedio de quiz por new hire</h2><span class="badge-info">Meta: 80 pts</span></div>
+          <div id="quizBarsContainer" class="bars-list"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header"><h2>Calificaciones registradas</h2><span class="badge-info" id="quizzesLogCount">0 quizzes</span></div>
+        <div class="table-wrap">
+          <table class="data-table" id="quizzesTable">
+            <thead><tr><th>Día</th><th>New hire</th><th>Quiz</th><th>Calificación</th><th>Resultado</th><th>Notas</th><th>Acción</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- RESUMEN -->
+    <div class="tab-panel" id="tab-summary" role="tabpanel" aria-labelledby="tabbtn-summary">
+      <section class="kpis">
+        <div class="kpi-card">
+          <div class="kpi-label">New hires evaluados</div>
+          <div class="kpi-value">—</div>
+          <div class="kpi-sub">Cohorte completa</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Promedio global</div>
+          <div class="kpi-value kpi-success" id="kpiSummaryGlobalAvg">—</div>
+          <div class="kpi-sub">Métricas, auditorías y quizzes</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Incidentes de la cohorte</div>
+          <div class="kpi-value kpi-danger" id="kpiSummaryIncidents">0</div>
+          <div class="kpi-sub">Acumulado general</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Mejor desempeño</div>
+          <div class="kpi-value kpi-time" id="kpiSummaryTop">—</div>
+          <div class="kpi-sub" id="kpiSummaryTopScore">Sin evaluaciones</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Resumen consolidado por new hire</h2>
+          <div class="inline-controls">
+            <input type="text" id="summarySearchInput" class="search-input" placeholder="Buscar new hire" aria-label="Buscar new hire" />
+            <button class="btn-secondary" id="exportSummaryCsvBtn" type="button">Exportar resumen CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table summary-table" id="summaryTable">
+            <thead><tr><th>New hire</th><th>Asistencias</th><th>Horas</th><th>Incidentes</th><th>Prom. métricas</th><th>Prom. auditorías</th><th>Prom. quiz</th><th>Prom. general</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+  <script>
+    // Decoración del encabezado: lee los KPIs que ya calcula app.js y el reloj del turno.
+    (() => {
+      const $ = id => document.getElementById(id);
+      const hero = document.querySelector(".hero");
+
+      const syncRing = () => {
+        const total = Number($("kpiTotal").textContent) || 0;
+        const present = Number($("kpiPresent").textContent) || 0;
+        const absent = Number($("kpiAbsent").textContent) || 0;
+        const pending = Math.max(0, total - present - absent);
+        hero.style.setProperty("--p", total ? (present / total) * 100 : 0);
+        hero.style.setProperty("--a", total ? (absent / total) * 100 : 0);
+        $("ringNum").textContent = `${present}/${total}`;
+        $("ringPresent").textContent = `${present} ${present === 1 ? "asistencia" : "asistencias"}`;
+        $("ringAbsent").textContent = `${absent} ${absent === 1 ? "falta" : "faltas"}`;
+        $("ringPending").textContent = `${pending} ${pending === 1 ? "pendiente" : "pendientes"}`;
+      };
+      const mo = new MutationObserver(syncRing);
+      ["kpiTotal", "kpiPresent", "kpiAbsent"].forEach(id => mo.observe($(id), { childList: true, characterData: true, subtree: true }));
+      syncRing();
+
+      const START = 14.5 * 60, END = 22.5 * 60;
+      const tickShift = () => {
+        const n = new Date();
+        const m = n.getHours() * 60 + n.getMinutes();
+        const strip = $("shiftStrip");
+        const f = Math.min(1, Math.max(0, (m - START) / (END - START)));
+        strip.style.setProperty("--now", `${f * 100}%`);
+        strip.classList.toggle("off", m < START || m > END);
+        const left = END - m;
+        $("shiftLabel").textContent = m < START ? "Aún no empieza"
+          : m > END ? "Turno terminado"
+          : `Quedan ${Math.floor(left / 60)} h ${left % 60} min`;
+      };
+      tickShift();
+      setInterval(tickShift, 30000);
+    })();
+  </script>
+</body>
+</html>

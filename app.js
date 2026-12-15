@@ -1,0 +1,1128 @@
+/* =========================================================
+   CONFIG
+   ========================================================= */
+const TRAINEES = [
+  "1. Aaron Mendez Suarez", "2. Antonio Flores Gonzalez", "3. David Abraham Callejas Martinez",
+  "4. Edgar Ivan Montoya Evaristo", "5. Edgar Yamil Alcala Luna", "6. Eduardo Garcia Pavon",
+  "7. Jarber Paoli de Jesus Castillo Acosta", "8. Jessica Rojas Salinas", "9. Karen Chaparro Mondragon",
+  "10. Leonardo Daniel Perez Morales", "11. Luis Santiago Turribiates Gonzalez", "12. Nils Rodrigo Aguilar Rosas",
+  "13. Octavio Hernandez Rios", "14. Oskar Dimas Carbajal", "15. Said Flores Fernandez",
+  "16. Sebastian Antonio Rocha Vera", "17. Diego Antonio Leon Avila", "18. Jose Yael Jaimes Rodriguez",
+  "19. America Castro Solares", "20. Yamil Islas Canales"
+];
+
+const SUPABASE_URL = "https://drrlvoitobzhxkfgfpvl.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-"; // pública: requiere RLS activo en Supabase
+const SHEET_ID = "1J3nTbYewUffMjQ5OHSFtZtMwU5IMCIv2yTqCEFwNDGc";
+const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
+const YEAR = new Date().getFullYear();
+const FESTIVOS_DIC = [24, 25];
+const EXCLUDE_WEEKENDS = false; // true = omite sábados y domingos del calendario
+const SHEET_DATE_DMY = true;   // true: 08/12/2026 = 8 de diciembre; false: formato MM/DD
+const PASS_AUDIT = 85;
+const PASS_QUIZ = 80;
+
+const ATT_KEY = "new_hire_attendance_dec_v1";
+const SUITE_KEY = "new_hire_serve_suite_v1";
+const DIRTY_KEY = "new_hire_dirty_v1";
+
+const CLOUD = SUPABASE_URL.startsWith("https://") && SUPABASE_ANON_KEY.length > 10;
+
+const ACTIVE_DAYS = [];
+for (let d = 7; d <= 29; d++) {
+  if (FESTIVOS_DIC.includes(d)) continue;
+  if (EXCLUDE_WEEKENDS && [0, 6].includes(new Date(YEAR, 11, d).getDay())) continue;
+  ACTIVE_DAYS.push(d);
+}
+
+const METRICS_14_EMAILS = new Set([
+  "aaron.mendez@remotics.io",
+  "america.castro@remotics.io",
+  "antonio.flores@remotics.io",
+  "david.callejas@remotics.io",
+  "diego.leon@remotics.io",
+  "edgar.alcala@remotics.io",
+  "eduardo.garcia@remotics.io",
+  "jarber.castillo@remotics.io",
+  "jessica.rojas@remotics.io",
+  "jose.jaimes@remotics.io",
+  "karen.chaparro@remotics.io",
+  "nils.aguilar@remotics.io",
+  "octavio.hernandez@remotics.io",
+  "oskar.dimas@remotics.io",
+  "said.flores@remotics.io",
+  "sebastian.rocha@remotics.io"
+]);
+
+const isAllowedMetrics14Email = raw =>
+  METRICS_14_EMAILS.has(String(raw || "").trim().toLowerCase());
+
+const SHIFT_START = 14 * 3600 + 30 * 60;
+const SHIFT_END = 22 * 3600 + 30 * 60;
+const MAX_HOURS = (SHIFT_END - SHIFT_START) / 3600;
+
+/* =========================================================
+   UTILIDADES Y ESTADO
+   ========================================================= */
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const todayDecDay = () => {
+  const n = new Date();
+  return n.getFullYear() === YEAR && n.getMonth() === 11 ? n.getDate() : null;
+};
+const defaultDay = () => ACTIVE_DAYS.includes(todayDecDay()) ? todayDecDay() : (ACTIVE_DAYS[0] ?? 7);
+const dayLabel = d => `dic ${d}`;
+const normText = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+const parseSopViolation = raw => {
+  const s = normText(raw);
+  if (!s) return "No";
+  if (["yes", "si", "true", "1", "sop", "sop violation", "violation", "yes sop violation"].includes(s)) return "Yes";
+  if (s.includes("sop violation") || s.includes("violation") || s.startsWith("yes") || s.startsWith("si ")) return "Yes";
+  return "No";
+};
+
+const extractIssueKey = (...texts) => {
+  for (const txt of texts) {
+    const m = String(txt || "").match(/\b[A-Z][A-Z0-9]+-\d+\b/);
+    if (m) return m[0];
+  }
+  return "";
+};
+
+const ticketLinkHtml = (key, fallbackText) => {
+  const base = String(JIRA_BROWSE_URL || "").trim();
+  if (key && base.startsWith("https://")) {
+    const cleanBase = base.endsWith("/") ? base : `${base}/`;
+    const href = `${cleanBase}${encodeURIComponent(key)}`;
+    return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:underline">${esc(key)}</a>`;
+  }
+  return esc(fallbackText || key || "—");
+};
+
+const parseMetric0To100 = (raw, isPercentCol = false) => {
+  const s = String(raw ?? "").trim().replace(",", ".");
+  if (!s || normText(s) === "null" || normText(s) === "n/a") return null;
+  const n = Number(s);
+  if (Number.isNaN(n)) return null;
+  const scaled = isPercentCol && n >= 0 && n <= 1 ? n * 100 : n;
+  if (scaled < 0 || scaled > 100) return null;
+  return Number(scaled.toFixed(1));
+};
+
+function parseScore(raw, max = 100) {
+  const s = String(raw ?? "").trim().replace(",", ".");
+  if (!s) return null;
+  const m = s.match(/-?\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  if (Number.isNaN(n) || n < 0) return null;
+  if (n <= 1 && max > 1 && s.includes("%")) return Number((n * 100).toFixed(1));
+  return n > max ? null : n;
+}
+
+function parseHours(raw) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw === "number") return raw > 0 && raw <= 24 ? raw : null;
+  const s = String(raw).trim();
+  const hms = s.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/);
+  if (hms) {
+    const h = Number(hms[1]) + Number(hms[2]) / 60 + Number(hms[3] || 0) / 3600;
+    return h > 0 && h <= 24 ? Number(h.toFixed(2)) : null;
+  }
+  const n = Number(s.replace(",", ".").replace(/[^\d.-]/g, ""));
+  return !Number.isNaN(n) && n > 0 && n <= 24 ? Number(n.toFixed(2)) : null;
+}
+
+function parseDay(raw) {
+  if (!raw) return defaultDay();
+  if (raw instanceof Date && !Number.isNaN(raw)) {
+    return raw.getMonth() === 11 && ACTIVE_DAYS.includes(raw.getDate()) ? raw.getDate() : defaultDay();
+  }
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    const d = Number(iso[3]);
+    return Number(iso[2]) === 12 && ACTIVE_DAYS.includes(d) ? d : defaultDay();
+  }
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?/);
+  if (dmy) {
+    const a = Number(dmy[1]), b = Number(dmy[2]);
+    let day = a, month = b;
+    if (SHEET_DATE_DMY) {
+      if (b > 12 && a <= 12) { day = b; month = a; }
+    } else if (b <= 12) {
+      day = b; month = a;
+    }
+    if (month === 12 && ACTIVE_DAYS.includes(day)) return day;
+  }
+  const m = normText(s).match(/(?:dic|diciembre|dec)\s*(\d{1,2})/);
+  if (m && ACTIVE_DAYS.includes(Number(m[1]))) return Number(m[1]);
+  return defaultDay();
+}
+
+const emptyState = () => ({ attendance: {}, hours: {} });
+const emptySuite = () => ({ metrics: [], incidents: [], audits: [], quizzes: [] });
+const loadJson = (k, fb) => {
+  try { return JSON.parse(localStorage.getItem(k) || "null") ?? fb(); }
+  catch { return fb(); }
+};
+
+let state = loadJson(ATT_KEY, emptyState);
+let suiteState = loadJson(SUITE_KEY, emptySuite);
+let dirty = loadJson(DIRTY_KEY, () => ({ attendance: {}, suite: {} }));
+let activeDay = defaultDay();
+let activeTab = "attendance";
+let toastTimer = null;
+
+function persistLocal() {
+  localStorage.setItem(ATT_KEY, JSON.stringify(state));
+  localStorage.setItem(SUITE_KEY, JSON.stringify(suiteState));
+  localStorage.setItem(DIRTY_KEY, JSON.stringify(dirty));
+}
+
+function toast(msg) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+/* =========================================================
+   SUPABASE (NUBE)
+   ========================================================= */
+const sbHeaders = extra => ({
+  apikey: SUPABASE_ANON_KEY,
+  Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+  "Content-Type": "application/json",
+  ...extra
+});
+
+async function sbGet(table, query = "") {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, { headers: sbHeaders() });
+  if (!res.ok) throw new Error(`${table}: ${res.status}`);
+  return res.json();
+}
+
+async function sbUpsert(table, rows, onConflict) {
+  if (!rows.length) return;
+  const q = onConflict ? `?on_conflict=${encodeURIComponent(onConflict)}` : "";
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${q}`, {
+    method: "POST",
+    headers: sbHeaders({ Prefer: "resolution=merge-duplicates,return=minimal" }),
+    body: JSON.stringify(rows)
+  });
+  if (!res.ok) throw new Error(`${table}: ${res.status}`);
+}
+
+async function sbDelete(table, query) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
+    method: "DELETE",
+    headers: sbHeaders({ Prefer: "return=minimal" })
+  });
+  if (!res.ok) throw new Error(`${table}: ${res.status}`);
+}
+
+const markDirty = (kind, key, deleted = false) => {
+  if (!CLOUD) return;
+  if (deleted) dirty[kind][key] = "deleted";
+  else delete dirty[kind][key];
+  persistLocal();
+};
+
+const attRow = (day, idx) => ({
+  day,
+  trainee_idx: idx,
+  status: state.attendance[day]?.[idx]?.status || "pending",
+  time: state.attendance[day]?.[idx]?.time || null,
+  hours: state.hours[day]?.[idx] ?? null
+});
+
+const suiteRow = (section, item) => ({
+  id: item.id,
+  section,
+  trainee_idx: item.traineeIdx ?? -1,
+  day: item.day ?? defaultDay(),
+  payload: item
+});
+
+async function pushDirty() {
+  if (!CLOUD) return;
+  for (const k of Object.keys(dirty.attendance)) {
+    const v = dirty.attendance[k];
+    const [day, idx] = k.split("_").map(Number);
+    if (v === "deleted" || attRow(day, idx).status === "pending") {
+      await sbDelete("attendance", `?day=eq.${day}&trainee_idx=eq.${idx}`);
+    } else {
+      await sbUpsert("attendance", [attRow(day, idx)], "day,trainee_idx");
+    }
+    delete dirty.attendance[k];
+  }
+  const delIds = Object.entries(dirty.suite).filter(([, v]) => v === "deleted").map(([id]) => id);
+  if (delIds.length) {
+    await sbDelete("suite_items", `?id=in.(${delIds.map(id => `"${id.replace(/"/g, "")}"`).join(",")})`);
+  }
+  const upserts = Object.keys(suiteState).flatMap(sec =>
+    suiteState[sec].filter(it => !dirty.suite[it.id]).map(it => suiteRow(sec, it))
+  );
+  for (let i = 0; i < upserts.length; i += 200) {
+    await sbUpsert("suite_items", upserts.slice(i, i + 200), "id");
+  }
+  dirty.suite = {};
+  persistLocal();
+}
+
+async function pullCloud() {
+  if (!CLOUD) return;
+  await pushDirty();
+  const [attRows, suiteRows] = await Promise.all([
+    sbGet("attendance", "?select=day,trainee_idx,status,time,hours"),
+    sbGet("suite_items", "?select=id,section,payload")
+  ]);
+  const nextState = emptyState();
+  for (const r of attRows) {
+    const d = Number(r.day), idx = Number(r.trainee_idx);
+    if (!ACTIVE_DAYS.includes(d) || idx < 0 || idx >= TRAINEES.length) continue;
+    if (r.status && r.status !== "pending") {
+      (nextState.attendance[d] ||= {})[idx] = { status: r.status, time: r.time || null };
+    }
+    if (r.hours != null) (nextState.hours[d] ||= {})[idx] = Number(r.hours);
+  }
+  const nextSuite = emptySuite();
+  for (const r of suiteRows) {
+    if (!nextSuite[r.section] || dirty.suite[r.id] === "deleted") continue;
+    nextSuite[r.section].push({ ...r.payload, id: r.id });
+  }
+  state = nextState;
+  suiteState = nextSuite;
+  persistLocal();
+}
+
+/* =========================================================
+   GOOGLE SHEETS
+   ========================================================= */
+const TRAINEE_TOKENS = TRAINEES.map((name, idx) => {
+  const parts = normText(name.replace(/^\d+\.\s*/, "")).split(" ").filter(t => t.length > 2);
+  return { idx, full: normText(name), parts };
+});
+
+function findTrainee(raw) {
+  const s = normText(raw);
+  if (!s) return -1;
+  const num = s.match(/^(\d{1,2})(?:\s|$)/);
+  if (num) {
+    const n = Number(num[1]);
+    if (n >= 1 && n <= TRAINEES.length) return n - 1;
+  }
+  const exact = TRAINEE_TOKENS.findIndex(t => t.full === s);
+  if (exact >= 0) return exact;
+  let best = -1, bestScore = 0;
+  for (const t of TRAINEE_TOKENS) {
+    const hits = t.parts.filter(p => s.includes(p)).length;
+    if (hits > bestScore && (hits >= 2 || (t.parts.length === 1 && hits === 1))) {
+      bestScore = hits;
+      best = t.idx;
+    }
+  }
+  return best;
+}
+
+const getStatus = (day, idx) => state.attendance[day]?.[idx]?.status || "pending";
+const getTime = (day, idx) => state.attendance[day]?.[idx]?.time || null;
+const getHours = (day, idx) => state.hours[day]?.[idx] ?? null;
+const effectiveHours = (day, idx) => {
+  const h = getHours(day, idx);
+  return h != null ? h : (getStatus(day, idx) === "present" ? MAX_HOURS : 0);
+};
+
+function setStatus(day, idx, status, customTime = null, fromSheet = false) {
+  state.attendance[day] ||= {};
+  if (status === "pending") {
+    delete state.attendance[day][idx];
+    if (getHours(day, idx) == null) {
+      delete state.hours[day]?.[idx];
+      markDirty("attendance", `${day}_${idx}`, true);
+    } else {
+      markDirty("attendance", `${day}_${idx}`);
+    }
+  } else {
+    const prev = state.attendance[day][idx];
+    const now = new Date();
+    const time = customTime || (status === "present"
+      ? (prev?.time || `${pad(now.getHours())}:${pad(now.getMinutes())}`)
+      : null);
+    state.attendance[day][idx] = { status, time };
+    if (status === "absent" && !fromSheet) {
+      delete state.hours[day]?.[idx];
+    }
+    markDirty("attendance", `${day}_${idx}`);
+  }
+  persistLocal();
+  renderAll();
+}
+
+function setHours(day, idx, hours) {
+  state.hours[day] ||= {};
+  if (hours == null || Number.isNaN(hours)) {
+    delete state.hours[day][idx];
+  } else {
+    state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
+    if (state.hours[day][idx] > 0 && getStatus(day, idx) === "pending") {
+      (state.attendance[day] ||= {})[idx] = { status: "present", time: null };
+    }
+  }
+  markDirty("attendance", `${day}_${idx}`);
+  persistLocal();
+  renderAll();
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], val = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], next = text[i + 1];
+    if (ch === '"') {
+      if (inQuotes && next === '"') { val += '"'; i++; } else inQuotes = !inQuotes;
+    } else if (ch === "," && !inQuotes) {
+      row.push(val); val = "";
+    } else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(val);
+      if (row.some(c => c.trim() !== "")) rows.push(row);
+      row = []; val = "";
+    } else val += ch;
+  }
+  if (val || row.length) { row.push(val); if (row.some(c => c.trim() !== "")) rows.push(row); }
+  if (!rows.length) return [];
+  const headers = rows[0].map(h => h.trim().toLowerCase());
+  return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+const SHEETS = {
+  attendance: {
+    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    map: (r, i, t) => {
+      if (t < 0) return null;
+      const v = normText(r.estado || r.asistencia || r.status || "");
+      const status = ["presente", "present", "asistio", "1", "si", "p"].includes(v) ? "present"
+        : ["falta", "ausente", "absent", "falto", "0", "no", "f"].includes(v) ? "absent" : "pending";
+      const tm = (r.hora || r.llegada || r.time || "").match(/(\d{1,2}:\d{2})/);
+      return { day: parseDay(r.dia || r.fecha), idx: t, status, time: tm ? tm[1].padStart(5, "0") : null, hours: parseHours(r.horas ?? r.hours) };
+    }
+  },
+  metrics: {
+    gid: "878931927", // cámbialo al gid exacto de "Metricas 14 de Diciembre"
+    who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
+    map: (r, i, t) => {
+      const email = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "").trim().toLowerCase();
+      if (!isAllowedMetrics14Email(email) || t < 0) return null;
+
+      const metricCols = [
+        { key: "ap %", label: "AP %", pct: true },
+        { key: "delivery ap %", label: "Delivery AP %", pct: true },
+        { key: "reposition ap %", label: "Reposition AP %", pct: true }
+      ];
+
+      const entries = metricCols
+        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
+        .filter(x => x.score !== null);
+
+      if (!entries.length) return null;
+
+      const avgScore = Number((entries.reduce((a, b) => a + b.score, 0) / entries.length).toFixed(1));
+      const catLabel = entries.length === 1 ? entries[0].label : "AP % (Promedio)";
+      return {
+        id: `gs_met_14_${i}`,
+        traineeIdx: t,
+        day: 14,
+        category: catLabel,
+        score: avgScore,
+        note: entries.map(x => `${x.label}: ${x.score}`).join(" · ")
+      };
+    }
+  },
+  incidents: {
+    gid: "0", who: r => r["operator id"] || r.operatorid || "",
+    map: (r, i, t) => {
+      const op = r["operator id"] || r.operatorid || "";
+      const esc_ = r["escalation [deprecated]"] || r.escalation || "";
+      const issueKey = extractIssueKey(r.clave, esc_);
+      const detail = esc_ || (!issueKey ? r.clave : "") || (op ? `Operador ${op}` : "");
+      if (!op && !issueKey && !detail) return null;
+      const sopViolation = parseSopViolation(r["sop violation"] || r.sopviolation || r.sop);
+      return {
+        id: `gs_inc_${i}`,
+        traineeIdx: t,
+        rawOperatorLabel: op || "Sin ID",
+        day: parseDay(r.creada),
+        type: r["erp criteria"] || issueKey || "Jira Incident",
+        sopViolation,
+        issueKey,
+        description: detail
+      };
+    }
+  },
+  audits: {
+    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    map: (r, i, t) => {
+      const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
+      if (t < 0 || score === null) return null;
+      return {
+        id: `gs_aud_${i}`, traineeIdx: t, day: parseDay(r.dia || r.fecha),
+        process: r.proceso || r.area || r.auditoria || "Auditoría", score, note: r.observaciones || r.nota || ""
+      };
+    }
+  },
+  quizzes: {
+    gid: "0", who: r => r.trainee || r.nombre || r.alumno || "",
+    map: (r, i, t) => {
+      const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
+      if (t < 0 || score === null) return null;
+      return {
+        id: `gs_qui_${i}`, traineeIdx: t, day: parseDay(r.dia || r.fecha),
+        topic: r.tema || r.quiz || r.evaluacion || "Quiz", score
+      };
+    }
+  }
+};
+
+async function fetchSheetRows(gid) {
+  const res = await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}&t=${Date.now()}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = await res.text();
+  if (/^\s*<!doctype html|<html/i.test(text)) throw new Error("Hoja no pública o gid inválido");
+  return parseCsv(text);
+}
+
+async function syncSheets(silent = false) {
+  if (!SHEET_ID) return;
+  const btn = $("syncSheetsBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Sincronizando…"; }
+  try {
+    const entries = Object.entries(SHEETS);
+    const results = await Promise.allSettled(entries.map(([, cfg]) => fetchSheetRows(cfg.gid)));
+    let okCount = 0, addedItems = 0;
+
+    results.forEach((res, i) => {
+      const [key, cfg] = entries[i];
+      if (res.status !== "fulfilled") return;
+      okCount++;
+      const mapped = res.value.map((r, idx) => cfg.map(r, idx, findTrainee(cfg.who(r)))).filter(Boolean);
+
+      if (key === "attendance") {
+        for (const item of mapped) {
+          if (!ACTIVE_DAYS.includes(item.day)) continue;
+          if (item.status !== "pending") setStatus(item.day, item.idx, item.status, item.time, true);
+          if (item.hours != null) setHours(item.day, item.idx, item.hours);
+          addedItems++;
+        }
+      } else {
+        const manual = suiteState[key].filter(x => !String(x.id).startsWith("gs_"));
+        const merged = [...manual, ...mapped];
+        if (JSON.stringify(merged) !== JSON.stringify(suiteState[key])) {
+          suiteState[key] = merged;
+          if (CLOUD) {
+            merged.forEach(it => { delete dirty.suite[it.id]; });
+          }
+          addedItems += mapped.length;
+        }
+      }
+    });
+
+    persistLocal();
+    if (CLOUD) await pushDirty().catch(() => {});
+    renderAll();
+    if (!silent) {
+      toast(okCount ? `Sheets sincronizado (${addedItems} registros)` : "No se pudo leer ninguna pestaña de Sheets");
+    }
+  } catch (err) {
+    if (!silent) toast(`Error de Sheets: ${err.message}`);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "↻ Sincronizar Sheets"; }
+  }
+}
+
+/* =========================================================
+   ENCABEZADO, TURNO Y PESTAÑAS
+   ========================================================= */
+function updateShiftClock() {
+  const now = new Date();
+  const sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  const el = $("shiftProgress"), status = $("shiftStatusText"), clock = $("shiftClockText");
+  const fmt = s => `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}`;
+  if (clock) clock.textContent = `${fmt(SHIFT_START)} a ${fmt(SHIFT_END)} · ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+  if (!el || !status) return;
+  if (sec < SHIFT_START) {
+    el.style.setProperty("--now", "0%"); el.classList.add("off");
+    const rem = SHIFT_START - sec;
+    status.textContent = `Inicia en ${Math.floor(rem / 3600)}h ${Math.floor((rem % 3600) / 60)}m`;
+  } else if (sec <= SHIFT_END) {
+    const pct = (((sec - SHIFT_START) / (SHIFT_END - SHIFT_START)) * 100).toFixed(1);
+    el.style.setProperty("--now", `${pct}%`); el.classList.remove("off");
+    const rem = SHIFT_END - sec;
+    status.textContent = `${pct}% · Restan ${Math.floor(rem / 3600)}h ${Math.floor((rem % 3600) / 60)}m`;
+  } else {
+    el.style.setProperty("--now", "100%"); el.classList.add("off");
+    status.textContent = "Turno finalizado";
+  }
+}
+
+function renderHeroRing() {
+  const total = TRAINEES.length;
+  let present = 0, absent = 0;
+  for (let i = 0; i < total; i++) {
+    const st = getStatus(activeDay, i);
+    if (st === "present") present++;
+    else if (st === "absent") absent++;
+  }
+  const pending = total - present - absent;
+  const hero = document.querySelector(".hero");
+  if (hero) {
+    hero.style.setProperty("--p", ((present / total) * 100).toFixed(2));
+    hero.style.setProperty("--a", ((absent / total) * 100).toFixed(2));
+  }
+  if ($("ringCount")) $("ringCount").textContent = `${present}/${total}`;
+  if ($("legendPresent")) $("legendPresent").textContent = `${present} asistencias`;
+  if ($("legendAbsent")) $("legendAbsent").textContent = `${absent} ${absent === 1 ? "falta" : "faltas"}`;
+  if ($("legendPending")) $("legendPending").textContent = `${pending} pendientes`;
+}
+
+function setTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on);
+  });
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tab}`));
+  renderTab(tab);
+}
+
+/* =========================================================
+   ASISTENCIA Y HORAS
+   ========================================================= */
+function renderAttendance() {
+  const total = TRAINEES.length;
+  let present = 0, absent = 0, firstTime = null, firstName = "—";
+
+  for (let i = 0; i < total; i++) {
+    const st = getStatus(activeDay, i), tm = getTime(activeDay, i);
+    if (st === "present") {
+      present++;
+      if (tm && (!firstTime || tm < firstTime)) { firstTime = tm; firstName = TRAINEES[i].replace(/^\d+\.\s*/, ""); }
+    } else if (st === "absent") absent++;
+  }
+
+  if ($("kpiPresent")) $("kpiPresent").textContent = present;
+  if ($("kpiPresentRate")) $("kpiPresentRate").textContent = `${Math.round((present / total) * 100)}% del grupo`;
+  if ($("kpiAbsent")) $("kpiAbsent").textContent = absent;
+  if ($("kpiPendingSub")) $("kpiPendingSub").textContent = `${total - present - absent} pendientes por marcar`;
+  if ($("kpiFirstArrival")) $("kpiFirstArrival").textContent = firstTime || "—";
+  if ($("kpiFirstArrivalName")) $("kpiFirstArrivalName").textContent = firstTime ? `${firstName} · ${dayLabel(activeDay)}` : `Día seleccionado: ${dayLabel(activeDay)}`;
+  if ($("rosterDayBadge")) $("rosterDayBadge").textContent = dayLabel(activeDay);
+
+  const q = normText($("searchInput")?.value || "");
+  const f = $("filterSelect")?.value || "ALL";
+  const list = TRAINEES.map((name, idx) => ({ name, idx, st: getStatus(activeDay, idx), tm: getTime(activeDay, idx) }))
+    .filter(x => (!q || normText(x.name).includes(q)) && (f === "ALL" || x.st === f));
+
+  if ($("rosterGrid")) {
+    $("rosterGrid").innerHTML = list.length ? list.map(({ name, idx, st, tm }) => {
+      const pill = st === "present" ? "pill-present" : st === "absent" ? "pill-absent" : "pill-pending";
+      const label = st === "present" ? "Asistió" : st === "absent" ? "Faltó" : "Sin marcar";
+      return `<article class="trainee-card">
+        <div class="trainee-top"><div class="trainee-name">${esc(name)}</div><span class="status-pill ${pill}">${label}</span></div>
+        <div class="trainee-meta"><span>Hora: ${tm ? esc(tm) : "—"}</span><span>${dayLabel(activeDay)}</span></div>
+        <div class="trainee-actions">
+          <button type="button" class="btn-check ${st === "present" ? "active" : ""}" data-act="present" data-idx="${idx}">✓ Asistencia</button>
+          <button type="button" class="btn-cross ${st === "absent" ? "active" : ""}" data-act="absent" data-idx="${idx}">✕ Falta</button>
+          <button type="button" class="btn-clear" data-act="pending" data-idx="${idx}" title="Quitar marca">↺</button>
+        </div>
+      </article>`;
+    }).join("") : `<div class="empty-state">No hay resultados con ese filtro.</div>`;
+  }
+
+  const dayTotals = Object.fromEntries(ACTIVE_DAYS.map(d => [d, 0]));
+  let grandTotal = 0;
+
+  if ($("calendarHead")) $("calendarHead").innerHTML = `<tr><th>New hire</th>${ACTIVE_DAYS.map(d => `<th>${dayLabel(d)}</th>`).join("")}<th>Total h</th></tr>`;
+  if ($("calendarBody")) {
+    $("calendarBody").innerHTML = TRAINEES.map((name, idx) => {
+      let rowSum = 0;
+      const cells = ACTIVE_DAYS.map(d => {
+        const st = getStatus(d, idx), tm = getTime(d, idx), h = effectiveHours(d, idx);
+        rowSum += h;
+        dayTotals[d] += h;
+        const cls = st === "present" ? "cell-present" : st === "absent" ? "cell-absent" : "cell-empty";
+        const sym = st === "present" ? "✓" : st === "absent" ? "✕" : "·";
+        const hTxt = h > 0 ? `<span class="cell-hours">${h}h</span>` : "";
+        const tip = `${name} · ${dayLabel(d)} · ${st}${tm ? ` (${tm})` : ""} · ${h}h (clic para editar horas)`;
+        return `<td class="editable-cell ${cls}" data-day="${d}" data-idx="${idx}" title="${esc(tip)}">${sym}${hTxt}</td>`;
+      }).join("");
+      grandTotal += rowSum;
+      return `<tr><td>${esc(name)}</td>${cells}<td class="row-total-hours">${Number(rowSum.toFixed(1))}h</td></tr>`;
+    }).join("") + `<tr class="calendar-total-row"><td>Total horas / día</td>${
+      ACTIVE_DAYS.map(d => `<td>${Number(dayTotals[d].toFixed(1))}h</td>`).join("")
+    }<td class="grand-total-cell">${Number(grandTotal.toFixed(1))}h</td></tr>`;
+  }
+}
+
+/* =========================================================
+   COMPONENTES COMPARTIDOS DE MÉTRICAS, AUDITORÍAS Y QUIZZES
+   ========================================================= */
+const avg = arr => arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : null;
+const fmtScore = v => v == null ? "—" : `${v}`;
+const barRow = (name, val, pct, tone = "") => `<div class="bar-row">
+  <div class="bar-meta"><span class="bar-name">${esc(name)}</span><span class="bar-val">${esc(val)}</span></div>
+  <div class="bar-track"><div class="bar-fill ${tone}" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
+</div>`;
+
+function fillTable(sel, cols, rows, emptyMsg) {
+  const tb = document.querySelector(`${sel} tbody`);
+  if (!tb) return;
+  tb.innerHTML = rows.length ? rows.join("") : `<tr><td colspan="${cols}" class="empty-state">${esc(emptyMsg)}</td></tr>`;
+}
+
+function renderTrendChart(svgId, emptyId, points, passLine = null) {
+  const svg = $(svgId), empty = $(emptyId);
+  if (!svg || !empty) return;
+  if (points.length < 2) { svg.style.display = "none"; empty.style.display = "block"; return; }
+  svg.style.display = "block"; empty.style.display = "none";
+
+  const W = 560, H = 220, L = 38, R = 16, T = 16, B = 32, pw = W - L - R, ph = H - T - B;
+  const y = v => T + ph - (Math.max(0, Math.min(100, v)) / 100) * ph;
+  const x = i => L + (i / (points.length - 1)) * pw;
+  const grid = [0, 25, 50, 75, 100].map(v =>
+    `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="rgba(142,165,173,0.16)" stroke-dasharray="3 3"/>
+     <text x="${L - 7}" y="${y(v) + 4}" fill="#8ea5ad" font-size="11" text-anchor="end">${v}</text>`
+  ).join("");
+  const pass = passLine != null
+    ? `<line x1="${L}" y1="${y(passLine)}" x2="${W - R}" y2="${y(passLine)}" stroke="#5fd3a5" stroke-dasharray="5 4" opacity="0.8"/>`
+    : "";
+  const step = Math.max(1, Math.ceil(points.length / 8));
+  const labels = points.map((p, i) => (i % step === 0 || i === points.length - 1)
+    ? `<text x="${x(i)}" y="${H - 8}" fill="#8ea5ad" font-size="11" text-anchor="middle">${esc(p.label)}</text>` : ""
+  ).join("");
+  const coords = points.map((p, i) => `${x(i)},${y(p.value)}`);
+  const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.value)}" r="4" fill="#8b9cff"><title>${esc(`${p.label}: ${p.value}`)}</title></circle>`).join("");
+
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = `${grid}${pass}${labels}
+    <polygon points="${coords.join(" ")} ${x(points.length - 1)},${T + ph} ${x(0)},${T + ph}" fill="rgba(139,156,255,0.16)"/>
+    <polyline fill="none" stroke="#8b9cff" stroke-width="2.5" points="${coords.join(" ")}"/>${dots}`;
+}
+
+function addItem(section, item, msg) {
+  item.id = item.id || `${section}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  suiteState[section].push(item);
+  markDirty("suite", item.id);
+  persistLocal();
+  renderAll();
+  if (msg) toast(msg);
+}
+
+function removeItem(section, id, msg) {
+  suiteState[section] = suiteState[section].filter(x => x.id !== id);
+  markDirty("suite", id, true);
+  persistLocal();
+  renderAll();
+  if (msg) toast(msg);
+}
+
+const delBtn = (sec, item, label) => String(item.id).startsWith("gs_")
+  ? `<span class="badge-info">Sheets</span>`
+  : `<button type="button" class="btn-danger-sm" data-del-sec="${sec}" data-del-id="${esc(item.id)}" data-del-label="${esc(label)}">Eliminar</button>`;
+
+function bindForm(formId, buildItem, clearIds, msg) {
+  const form = $(formId);
+  if (!form) return;
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const res = buildItem();
+    if (!res) return toast("Revisa los campos obligatorios");
+    addItem(res[0], res[1], msg);
+    clearIds.forEach(id => { const el = $(id); if (el) el.value = ""; });
+  });
+}
+
+/* =========================================================
+   MÉTRICAS
+   ========================================================= */
+function renderMetrics() {
+  const list = suiteState.metrics;
+  const catFilter = $("metricCategoryFilter")?.value || "ALL";
+  const filtered = catFilter === "ALL" ? list : list.filter(m => m.category === catFilter);
+
+  const cats = [...new Set(list.map(m => m.category))];
+  if ($("metricCategoryFilter")) {
+    $("metricCategoryFilter").innerHTML = `<option value="ALL">Todas las métricas</option>` +
+      cats.map(c => `<option value="${esc(c)}" ${c === catFilter ? "selected" : ""}>${esc(c)}</option>`).join("");
+  }
+
+  const scores = filtered.map(m => m.score);
+  const byTrainee = TRAINEES.map((name, idx) => ({ name, avg: avg(filtered.filter(m => m.traineeIdx === idx).map(m => m.score)) }))
+    .filter(x => x.avg != null).sort((a, b) => b.avg - a.avg);
+
+  if ($("kpiMetricAvg")) $("kpiMetricAvg").textContent = fmtScore(avg(scores));
+  if ($("kpiMetricCount")) $("kpiMetricCount").textContent = filtered.length;
+  if ($("kpiMetricTop")) $("kpiMetricTop").textContent = byTrainee[0] ? fmtScore(byTrainee[0].avg) : "—";
+  if ($("kpiMetricTopName")) $("kpiMetricTopName").textContent = byTrainee[0] ? byTrainee[0].name : "Sin datos aún";
+
+  const lastTwo = filtered.slice(-2);
+  const delta = lastTwo.length === 2 ? Number((lastTwo[1].score - lastTwo[0].score).toFixed(1)) : null;
+  if ($("kpiMetricDelta")) {
+    $("kpiMetricDelta").textContent = delta == null ? "—" : `${delta >= 0 ? "+" : ""}${delta}`;
+    $("kpiMetricDelta").className = `kpi-value ${delta > 0 ? "kpi-success" : delta < 0 ? "kpi-danger" : ""}`;
+  }
+
+  const mode = $("metricTrendMode")?.value || "byDay";
+  const points = mode === "byTrainee"
+    ? byTrainee.map(x => ({ label: x.name.replace(/^\d+\.\s*/, "").split(" ")[0], value: x.avg }))
+    : [...filtered].sort((a, b) => a.day - b.day).map(m => ({ label: dayLabel(m.day), value: m.score }));
+  renderTrendChart("metricTrendSvg", "metricTrendEmpty", points);
+
+  if ($("metricBarsContainer")) {
+    $("metricBarsContainer").innerHTML = byTrainee.length
+      ? byTrainee.map(x => barRow(x.name, `${x.avg} / 100`, x.avg, x.avg >= 85 ? "good" : x.avg < 70 ? "bad" : "warn")).join("")
+      : `<div class="empty-state">Aún no hay métricas registradas.</div>`;
+  }
+
+  const search = normText($("metricSearch")?.value || "");
+  const rows = [...filtered].reverse().filter(m => !search || normText(`${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note}`).includes(search));
+  if ($("metricsCount")) $("metricsCount").textContent = `${rows.length} ${rows.length === 1 ? "registro" : "registros"}`;
+  fillTable("#metricsTable", 6, rows.map(m => `<tr>
+    <td>${dayLabel(m.day)}</td><td>${esc(TRAINEES[m.traineeIdx] || "—")}</td><td>${esc(m.category)}</td>
+    <td><strong>${m.score}</strong></td><td>${esc(m.note || "—")}</td><td>${delBtn("metrics", m, "métrica")}</td>
+  </tr>`), "Aún no hay métricas registradas.");
+}
+
+bindForm("metricForm", () => {
+  const category = ($("metricCategory")?.value || "").trim(), score = parseScore($("metricScore")?.value, 100);
+  if (!category || score === null) return null;
+  return ["metrics", {
+    traineeIdx: Number($("metricTrainee")?.value ?? 0),
+    day: Number($("metricDay")?.value ?? defaultDay()),
+    category,
+    score,
+    note: ($("metricNote")?.value || "").trim()
+  }];
+}, ["metricCategory", "metricScore", "metricNote"], "Métrica guardada");
+
+["metricCategoryFilter", "metricTrendMode", "metricSearch"].forEach(id => {
+  $(id)?.addEventListener("input", renderMetrics);
+  $(id)?.addEventListener("change", renderMetrics);
+});
+
+/* =========================================================
+   INCIDENTES
+   ========================================================= */
+function renderIncidents() {
+  const list = suiteState.incidents;
+  const sopYes = list.filter(i => (i.sopViolation || parseSopViolation(i.severity)) === "Yes").length;
+  const sopNo = list.length - sopYes;
+  if ($("kpiIncidentsTotal")) $("kpiIncidentsTotal").textContent = list.length;
+  if ($("kpiIncidentsSopYes")) $("kpiIncidentsSopYes").textContent = sopYes;
+  if ($("kpiIncidentsSopNo")) $("kpiIncidentsSopNo").textContent = sopNo;
+  if ($("kpiIncidentsTrainees")) $("kpiIncidentsTrainees").textContent = `${new Set(list.filter(i => i.traineeIdx >= 0).map(i => i.traineeIdx)).size} de ${TRAINEES.length}`;
+
+  const counts = TRAINEES.map((name, idx) => ({ name, count: list.filter(i => i.traineeIdx === idx).length }))
+    .filter(x => x.count > 0).sort((a, b) => b.count - a.count);
+  const max = Math.max(...counts.map(x => x.count), 1);
+  if ($("incidentBarsContainer")) {
+    $("incidentBarsContainer").innerHTML = counts.length
+      ? counts.map(x => barRow(x.name, `${x.count} incidente(s)`, Math.round((x.count / max) * 100), x.count >= 3 ? "bad" : x.count === 2 ? "warn" : "")).join("")
+      : `<div class="empty-state">Sin incidentes registrados en la cohorte.</div>`;
+  }
+
+  const f = $("incidentFilterTrainee")?.value || "ALL";
+  const filtered = list.filter(i => f === "ALL" || String(i.traineeIdx) === f);
+  if ($("incidentsLogCount")) $("incidentsLogCount").textContent = `${filtered.length} incidente(s)`;
+  fillTable("#incidentsTable", 5, [...filtered].reverse().map(i => {
+    const name = i.traineeIdx >= 0 && TRAINEES[i.traineeIdx]
+      ? TRAINEES[i.traineeIdx]
+      : (i.rawOperatorLabel ? `Op. ${i.rawOperatorLabel}` : "Desconocido");
+    const sop = i.sopViolation || parseSopViolation(i.severity);
+    const isSop = sop === "Yes";
+    const pill = isSop ? "pill-high" : "pill-good";
+    const label = isSop ? "Yes · SOP Violation" : "No";
+    const key = i.issueKey || extractIssueKey(i.description);
+    const linkPart = key ? ticketLinkHtml(key) : "";
+    const detailText = key
+      ? String(i.description || "").replace(new RegExp(`^${key}\\s*·?\\s*`), "")
+      : (i.description || "");
+    const descHtml = [linkPart, detailText ? esc(detailText) : ""].filter(Boolean).join(" · ") || "—";
+    return `<tr><td>${dayLabel(i.day)}</td><td>${esc(name)}</td><td>${esc(i.type)}</td>
+      <td><span class="status-pill ${pill}">${esc(label)}</span></td><td>${descHtml}</td></tr>`;
+  }), "No hay incidentes para mostrar.");
+}
+
+bindForm("incidentForm", () => {
+  const description = ($("incidentDesc")?.value || "").trim();
+  if (!description) return null;
+  const idx = Number($("incidentTrainee")?.value ?? 0);
+  return ["incidents", {
+    traineeIdx: idx,
+    rawOperatorLabel: String(idx + 1),
+    day: Number($("incidentDay")?.value ?? defaultDay()),
+    type: ($("incidentType")?.value || "").trim() || "Incidente",
+    sopViolation: $("incidentSop")?.value || "No",
+    issueKey: extractIssueKey(description),
+    description
+  }];
+}, ["incidentDesc"], "Incidente registrado");
+
+$("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
+
+/* =========================================================
+   AUDITORÍAS Y QUIZZES
+   ========================================================= */
+function renderEvalSection({ list, passMark, prefix, barsId, trendId, emptyId, countId, tableId, getCol2, noun }) {
+  const scores = list.map(x => x.score);
+  const passed = list.filter(x => x.score >= passMark).length;
+  const rate = list.length ? Math.round((passed / list.length) * 100) : null;
+
+  if ($(`${prefix}Avg`)) $(`${prefix}Avg`).textContent = fmtScore(avg(scores));
+  if ($(`${prefix}Rate`)) $(`${prefix}Rate`).textContent = rate == null ? "—" : `${rate}%`;
+  if ($(`${prefix}RateSub`)) $(`${prefix}RateSub`).textContent = list.length ? `${passed} de ${list.length} aprobados` : "Sin evaluaciones";
+  if ($(`${prefix}Count`)) $(`${prefix}Count`).textContent = list.length;
+
+  const byT = TRAINEES.map((name, idx) => ({ name, avg: avg(list.filter(x => x.traineeIdx === idx).map(x => x.score)) }))
+    .filter(x => x.avg != null).sort((a, b) => b.avg - a.avg);
+  if ($(`${prefix}Best`)) $(`${prefix}Best`).textContent = byT[0] ? `${byT[0].name.replace(/^\d+\.\s*/, "").split(" ")[0]} (${byT[0].avg})` : "—";
+
+  if ($(barsId)) {
+    $(barsId).innerHTML = byT.length
+      ? byT.map(x => barRow(x.name, `${x.avg} / 100`, x.avg, x.avg >= passMark ? "good" : "bad")).join("")
+      : `<div class="empty-state">Sin ${noun} registrados aún.</div>`;
+  }
+
+  const points = [...list].sort((a, b) => a.day - b.day).map(x => ({ label: `${dayLabel(x.day)} · ${getCol2(x)}`, value: x.score }));
+  renderTrendChart(trendId, emptyId, points, passMark);
+
+  if ($(countId)) $(countId).textContent = `${list.length} ${list.length === 1 ? "registro" : "registros"}`;
+  fillTable(tableId, 6, [...list].reverse().map(x => {
+    const ok = x.score >= passMark;
+    return `<tr><td>${dayLabel(x.day)}</td><td>${esc(TRAINEES[x.traineeIdx] || "—")}</td><td>${esc(getCol2(x))}</td>
+      <td><strong>${x.score}</strong></td>
+      <td><span class="status-pill ${ok ? "pill-good" : "pill-high"}">${ok ? "Aprobado" : "Refuerzo"}</span></td>
+      <td>${delBtn(prefix === "kpiAudit" ? "audits" : "quizzes", x, noun)}</td></tr>`;
+  }), `Aún no hay ${noun} registrados.`);
+}
+
+const renderAudits = () => renderEvalSection({
+  list: suiteState.audits, passMark: PASS_AUDIT, prefix: "kpiAudit",
+  barsId: "auditBarsContainer", trendId: "auditTrendSvg", emptyId: "auditTrendEmpty",
+  countId: "auditsCount", tableId: "#auditsTable", getCol2: x => x.process, noun: "auditorías"
+});
+
+const renderQuizzes = () => renderEvalSection({
+  list: suiteState.quizzes, passMark: PASS_QUIZ, prefix: "kpiQuiz",
+  barsId: "quizBarsContainer", trendId: "quizTrendSvg", emptyId: "quizTrendEmpty",
+  countId: "quizzesCount", tableId: "#quizzesTable", getCol2: x => x.topic, noun: "quizzes"
+});
+
+bindForm("auditForm", () => {
+  const score = parseScore($("auditScore")?.value, 100);
+  if (score === null) return null;
+  return ["audits", {
+    traineeIdx: Number($("auditTrainee")?.value ?? 0),
+    day: Number($("auditDay")?.value ?? defaultDay()),
+    process: ($("auditProcess")?.value || "").trim() || "Auditoría general",
+    score,
+    note: ($("auditNote")?.value || "").trim()
+  }];
+}, ["auditScore", "auditNote"], "Auditoría registrada");
+
+bindForm("quizForm", () => {
+  const topic = ($("quizTopic")?.value || "").trim(), score = parseScore($("quizScore")?.value, 100);
+  if (!topic || score === null) return null;
+  return ["quizzes", {
+    traineeIdx: Number($("quizTrainee")?.value ?? 0),
+    day: Number($("quizDay")?.value ?? defaultDay()),
+    topic,
+    score
+  }];
+}, ["quizTopic", "quizScore"], "Quiz registrado");
+
+/* =========================================================
+   RESUMEN GENERAL
+   ========================================================= */
+function renderSummary() {
+  const totalDays = ACTIVE_DAYS.length;
+  const rows = TRAINEES.map((name, idx) => {
+    let p = 0, a = 0, hrs = 0;
+    for (const d of ACTIVE_DAYS) {
+      const st = getStatus(d, idx);
+      if (st === "present") p++; else if (st === "absent") a++;
+      hrs += effectiveHours(d, idx);
+    }
+    const attPct = p + a ? Math.round((p / (p + a)) * 100) : null;
+    const mAvg = avg(suiteState.metrics.filter(x => x.traineeIdx === idx).map(x => x.score));
+    const aAvg = avg(suiteState.audits.filter(x => x.traineeIdx === idx).map(x => x.score));
+    const qAvg = avg(suiteState.quizzes.filter(x => x.traineeIdx === idx).map(x => x.score));
+    const incCount = suiteState.incidents.filter(x => x.traineeIdx === idx).length;
+    const parts = [attPct, mAvg, aAvg, qAvg].filter(v => v != null);
+    const index = parts.length ? Number((parts.reduce((x, y) => x + y, 0) / parts.length).toFixed(1)) : null;
+
+    let risk = ["Sin datos", "pill-pending"];
+    if (index != null) {
+      if (incCount >= 3 || (attPct != null && attPct < 75) || index < 70) risk = ["Riesgo alto", "pill-high"];
+      else if (incCount >= 1 || (attPct != null && attPct < 90) || index < 85) risk = ["Seguimiento", "pill-med"];
+      else risk = ["Óptimo", "pill-good"];
+    }
+    return { name, p, a, hrs: Number(hrs.toFixed(1)), attPct, mAvg, aAvg, qAvg, incCount, index, risk };
+  });
+
+  const sortBy = $("summarySort")?.value || "index";
+  const keyMap = { index: r => r.index ?? -1, attendance: r => r.attPct ?? -1, hours: r => r.hrs, metrics: r => r.mAvg ?? -1, audits: r => r.aAvg ?? -1, quizzes: r => r.qAvg ?? -1, incidents: r => r.incCount };
+  rows.sort((x, y) => (keyMap[sortBy] || keyMap.index)(y) - (keyMap[sortBy] || keyMap.index)(x));
+
+  const indices = rows.map(r => r.index).filter(v => v != null);
+  const attPcts = rows.map(r => r.attPct).filter(v => v != null);
+  if ($("kpiSumIndex")) $("kpiSumIndex").textContent = fmtScore(avg(indices));
+  if ($("kpiSumAtt")) $("kpiSumAtt").textContent = attPcts.length ? `${avg(attPcts)}%` : "—";
+  if ($("kpiSumInc")) $("kpiSumInc").textContent = suiteState.incidents.length;
+  if ($("kpiSumRisk")) $("kpiSumRisk").textContent = rows.filter(r => r.risk[0] === "Riesgo alto").length;
+
+  fillTable("#summaryTable", 10, rows.map(r => `<tr>
+    <td>${esc(r.name)}</td>
+    <td>${r.attPct == null ? "—" : `${r.attPct}%`}</td>
+    <td>${r.p}/${totalDays}</td>
+    <td>${r.a}</td>
+    <td><strong>${r.hrs}h</strong></td>
+    <td>${fmtScore(r.mAvg)}</td>
+    <td>${fmtScore(r.aAvg)}</td>
+    <td>${fmtScore(r.qAvg)}</td>
+    <td>${r.incCount}</td>
+    <td><span class="status-pill ${r.risk[1]}">${esc(r.risk[0])}</span></td>
+  </tr>`), "Sin datos para mostrar.");
+}
+
+$("summarySort")?.addEventListener("change", renderSummary);
+
+/* =========================================================
+   EVENTOS GLOBALES, EXPORTACIÓN Y ARRANQUE
+   ========================================================= */
+const TAB_RENDERERS = { attendance: renderAttendance, metrics: renderMetrics, incidents: renderIncidents, audits: renderAudits, quizzes: renderQuizzes, summary: renderSummary };
+function renderTab(tab) { (TAB_RENDERERS[tab] || renderAttendance)(); }
+function renderAll() { renderHeroRing(); renderTab(activeTab); if (activeTab !== "attendance") renderAttendance(); }
+
+function populateSelects() {
+  if ($("daySelect")) {
+    $("daySelect").innerHTML = ACTIVE_DAYS.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("");
+    $("daySelect").value = String(activeDay);
+  }
+  const opts = TRAINEES.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
+  const dayOpts = ACTIVE_DAYS.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("");
+  ["metricTrainee", "incidentTrainee", "auditTrainee", "quizTrainee"].forEach(id => {
+    const el = $(id);
+    if (el) el.innerHTML = opts;
+  });
+  ["metricDay", "incidentDay", "auditDay", "quizDay"].forEach(id => {
+    const el = $(id);
+    if (el) { el.innerHTML = dayOpts; el.value = String(activeDay); }
+  });
+  if ($("incidentFilterTrainee")) {
+    $("incidentFilterTrainee").innerHTML = `<option value="ALL">Todos los new hires</option>${opts}`;
+  }
+}
+
+$("daySelect")?.addEventListener("change", e => {
+  activeDay = Number(e.target.value);
+  ["metricDay", "incidentDay", "auditDay", "quizDay"].forEach(id => {
+    const el = $(id);
+    if (el) el.value = String(activeDay);
+  });
+  renderAll();
+});
+
+$("searchInput")?.addEventListener("input", renderAttendance);
+$("filterSelect")?.addEventListener("change", renderAttendance);
+$("syncSheetsBtn")?.addEventListener("click", () => syncSheets(false));
+document.querySelector(".tabs-bar")?.addEventListener("click", e => {
+  const btn = e.target.closest(".tab-btn");
+  if (btn) setTab(btn.dataset.tab);
+});
+
+$("rosterGrid")?.addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]");
+  if (btn) setStatus(activeDay, Number(btn.dataset.idx), btn.dataset.act);
+});
+
+const hoursModal = $("hoursModal");
+$("calendarBody")?.addEventListener("click", e => {
+  const cell = e.target.closest(".editable-cell");
+  if (!cell || !hoursModal) return;
+  const day = Number(cell.dataset.day), idx = Number(cell.dataset.idx), cur = getHours(day, idx);
+  if ($("hoursModalDay")) $("hoursModalDay").value = day;
+  if ($("hoursModalIdx")) $("hoursModalIdx").value = idx;
+  if ($("hoursModalTitle")) $("hoursModalTitle").textContent = `Horas · ${TRAINEES[idx]}`;
+  if ($("hoursModalSub")) $("hoursModalSub").textContent = `${dayLabel(day)} · Por defecto al asistir: ${MAX_HOURS}h (turno 14:30–22:30)`;
+  if ($("hoursModalInput")) $("hoursModalInput").value = cur != null ? cur : "";
+  hoursModal.showModal();
+  $("hoursModalInput")?.focus();
+});
+
+$("hoursModalForm")?.addEventListener("submit", e => {
+  e.preventDefault();
+  const day = Number($("hoursModalDay")?.value), idx = Number($("hoursModalIdx")?.value), raw = ($("hoursModalInput")?.value || "").trim();
+  if (raw === "") setHours(day, idx, null);
+  else {
+    const n = Number(raw.replace(",", "."));
+    if (Number.isNaN(n) || n < 0 || n > 24) return toast("Ingresa horas entre 0 y 24");
+    setHours(day, idx, n);
+  }
+  hoursModal?.close();
+  toast("Horas actualizadas");
+});
+
+$("hoursModalClear")?.addEventListener("click", () => {
+  setHours(Number($("hoursModalDay")?.value), Number($("hoursModalIdx")?.value), null);
+  hoursModal?.close();
+  toast("Se restauró el cálculo automático");
+});
+
+$("hoursModalCancel")?.addEventListener("click", () => hoursModal?.close());
+
+document.addEventListener("click", e => {
+  const btn = e.target.closest("button[data-del-sec]");
+  if (!btn) return;
+  removeItem(btn.dataset.delSec, btn.dataset.delId, `${btn.dataset.delLabel[0].toUpperCase() + btn.dataset.delLabel.slice(1)} eliminado`);
+});
+
+$("resetDayBtn")?.addEventListener("click", () => {
+  delete state.attendance[activeDay];
+  delete state.hours[activeDay];
+  TRAINEES.forEach((_, idx) => markDirty("attendance", `${activeDay}_${idx}`, true));
+  persistLocal();
+  renderAll();
+  toast(`Se limpió ${dayLabel(activeDay)}`);
+});
+
+$("exportCsvBtn")?.addEventListener("click", () => {
+  const lines = [["New hire", ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (estado)`), ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (horas)`), "Total horas"].join(",")];
+  TRAINEES.forEach((name, idx) => {
+    let sum = 0;
+    const sts = ACTIVE_DAYS.map(d => getStatus(d, idx));
+    const hrs = ACTIVE_DAYS.map(d => { const h = effectiveHours(d, idx); sum += h; return h; });
+    lines.push([`"${name.replace(/"/g, '""')}"`, ...sts, ...hrs, Number(sum.toFixed(1))].join(","));
+  });
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `new_hire_serve_${YEAR}_12.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast("CSV exportado");
+});
+
+populateSelects();
+updateShiftClock();
+setInterval(updateShiftClock, 1000);
+renderAll();
+pullCloud().then(() => renderAll()).catch(() => {});
+syncSheets(true);
