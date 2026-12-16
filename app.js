@@ -37,10 +37,19 @@ const SHEET_DAILY_METRICS = [
   // { day: 16, gid: "0", filterByAllowedEmails: false }
 ];
 
-const METRIC_COLUMNS = [
-  { key: "reposition ap %", label: "Reposition AP %", pct: true },
-  { key: "route adherence", label: "Route Adherence", pct: true }
+// Columnas de métricas para la matriz y puntajes
+const METRIC_MATRIX_COLUMNS = [
+  { key: "reposition_ap", header: "Reposition AP %", sheetCol: "reposition ap %", isPercent: true, isScoreMetric: true },
+  { key: "route_adherence", header: "Route Adherence", sheetCol: "route adherence", isPercent: true, isScoreMetric: true },
+  { key: "deliveries", header: "# Deliveries", sheetCol: "# deliveries", isPercent: false, isScoreMetric: false },
+  { key: "relocations", header: "# Relocations", sheetCol: "# relocations", isPercent: false, isScoreMetric: false },
+  { key: "reposition_dts", header: "Reposition DTS", sheetCol: "reposition dts", isPercent: false, isScoreMetric: false },
+  { key: "first_movement", header: "Repo. Time to 1st Movement", sheetCol: "repo. time to 1st movement", isPercent: false, isScoreMetric: false }
 ];
+
+const METRIC_COLUMNS = METRIC_MATRIX_COLUMNS
+  .filter(c => c.isScoreMetric)
+  .map(c => ({ key: c.sheetCol, label: c.header, pct: c.isPercent }));
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
@@ -124,6 +133,19 @@ const parseMetric0To100 = (raw, isPercentCol = false) => {
   if (scaled < 0 || scaled > 100) return null;
   return Number(scaled.toFixed(1));
 };
+
+function formatMatrixCellValue(raw, isPercent = false) {
+  const s = String(raw ?? "").trim();
+  if (!s || normText(s) === "null" || normText(s) === "n/a") return "—";
+  const num = Number(s.replace(",", "."));
+  if (Number.isNaN(num)) return s;
+  if (isPercent) {
+    const pct = num >= 0 && num <= 1 ? num * 100 : num;
+    return `${Number(pct.toFixed(1))}%`;
+  }
+  if (Number.isInteger(num)) return String(num);
+  return String(Number(num.toFixed(2)));
+}
 
 function parseScore(raw, max = 100) {
   const s = String(raw ?? "").trim().replace(",", ".");
@@ -538,37 +560,42 @@ function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = false }
     gid: String(gid),
     who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
     map: (r, i, t) => {
-      const email = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "")
-        .trim()
-        .toLowerCase();
+      const rawWho = String(r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "").trim();
+      const email = rawWho.toLowerCase();
+      if (!email) return null;
       if (filterByAllowedEmails && !isAllowedMetrics14Email(email)) return null;
-      if (t < 0) return null;
 
-      const entries = METRIC_COLUMNS
+      const matrixValues = Object.fromEntries(
+        METRIC_MATRIX_COLUMNS.map(col => [
+          col.key,
+          formatMatrixCellValue(r[col.sheetCol], col.isPercent)
+        ])
+      );
+
+      const scoreEntries = METRIC_COLUMNS
         .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
         .filter(x => x.score !== null);
 
-      if (!entries.length) return null;
+      const avgScore = scoreEntries.length
+        ? Number((scoreEntries.reduce((a, b) => a + b.score, 0) / scoreEntries.length).toFixed(1))
+        : null;
 
-      const avgScore = Number((entries.reduce((a, b) => a + b.score, 0) / entries.length).toFixed(1));
-      const catLabel = entries.length === 1 ? entries[0].label : "Reposition AP %";
+      if (avgScore === null && Object.values(matrixValues).every(v => v === "—")) return null;
 
-      const extraNotes = [
-        r["# deliveries"] !== "" && r["# deliveries"] != null ? `Deliveries: ${r["# deliveries"]}` : "",
-        r["# relocations"] !== "" && r["# relocations"] != null ? `Relocations: ${r["# relocations"]}` : "",
-        r["reposition dts"] !== "" && r["reposition dts"] != null ? `DTS: ${r["reposition dts"]}` : "",
-        r["repo. time to 1st movement"] !== "" && r["repo. time to 1st movement"] != null
-          ? `1st Move: ${r["repo. time to 1st movement"]}`
-          : ""
-      ].filter(Boolean);
+      const catLabel = scoreEntries.length === 1 ? scoreEntries[0].label : "Reposition AP %";
+      const noteParts = METRIC_MATRIX_COLUMNS
+        .filter(c => matrixValues[c.key] !== "—")
+        .map(c => `${c.header}: ${matrixValues[c.key]}`);
 
       return {
         id: `gs_met_${day}_${i}`,
         traineeIdx: t,
+        email,
         day,
         category: catLabel,
-        score: avgScore,
-        note: [...entries.map(x => `${x.label}: ${x.score}`), ...extraNotes].join(" · ")
+        score: avgScore ?? 0,
+        matrixValues,
+        note: noteParts.join(" · ")
       };
     }
   };
@@ -930,12 +957,55 @@ function bindForm(formId, buildItem, clearIds, msg) {
 }
 
 /* =========================================================
-   MÉTRICAS
+   MÉTRICAS (MATRIZ POR CORREO Y COLUMNAS DE MÉTRICAS)
    ========================================================= */
+function renderMetricsMatrix(items) {
+  const headEl = $("metricsMatrixHead");
+  const bodyEl = $("metricsMatrixBody");
+  if (!headEl || !bodyEl) return;
+
+  headEl.innerHTML = `<tr>
+    <th>Correo</th>
+    ${METRIC_MATRIX_COLUMNS.map(col => `<th>${esc(col.header)}</th>`).join("")}
+  </tr>`;
+
+  if (!items.length) {
+    bodyEl.innerHTML = `<tr><td colspan="${METRIC_MATRIX_COLUMNS.length + 1}" class="empty-state">No hay métricas para mostrar con este filtro.</td></tr>`;
+    return;
+  }
+
+  bodyEl.innerHTML = items.map(m => {
+    const emailLabel = m.email || (m.traineeIdx >= 0 && TRAINEES[m.traineeIdx] ? TRAINEES[m.traineeIdx] : "—");
+    const vals = m.matrixValues || {};
+    const cells = METRIC_MATRIX_COLUMNS.map(col => {
+      const rawVal = vals[col.key];
+      const displayVal = rawVal && rawVal !== "—"
+        ? rawVal
+        : (col.isScoreMetric && m.score != null && m.score > 0 ? `${m.score}%` : "—");
+      const cls = displayVal === "—" ? "cell-empty" : "cell-present";
+      return `<td class="${cls}">${esc(displayVal)}</td>`;
+    }).join("");
+
+    return `<tr>
+      <td>${esc(emailLabel)}</td>
+      ${cells}
+    </tr>`;
+  }).join("");
+}
+
 function renderMetrics() {
   const list = suiteState.metrics;
   const catFilter = $("metricCategoryFilter")?.value || "ALL";
-  const filtered = catFilter === "ALL" ? list : list.filter(m => m.category === catFilter);
+  const dayFilter = $("metricDayFilter")?.value || "ALL";
+
+  const availableDays = [...new Set(list.map(m => Number(m.day)).filter(d => !Number.isNaN(d)))].sort((a, b) => a - b);
+  if ($("metricDayFilter")) {
+    $("metricDayFilter").innerHTML = `<option value="ALL">Todos los días</option>` +
+      availableDays.map(d => `<option value="${d}" ${String(d) === String(dayFilter) ? "selected" : ""}>${esc(dayLabel(d))}</option>`).join("");
+  }
+
+  const byDay = dayFilter === "ALL" ? list : list.filter(m => String(m.day) === String(dayFilter));
+  const filtered = catFilter === "ALL" ? byDay : byDay.filter(m => m.category === catFilter);
 
   const cats = [...new Set(list.map(m => m.category))];
   if ($("metricCategoryFilter")) {
@@ -943,7 +1013,7 @@ function renderMetrics() {
       cats.map(c => `<option value="${esc(c)}" ${c === catFilter ? "selected" : ""}>${esc(c)}</option>`).join("");
   }
 
-  const scores = filtered.map(m => m.score);
+  const scores = filtered.map(m => m.score).filter(v => typeof v === "number" && v > 0);
   const byTrainee = TRAINEES.map((name, idx) => ({ name, avg: avg(filtered.filter(m => m.traineeIdx === idx).map(m => m.score)) }))
     .filter(x => x.avg != null).sort((a, b) => b.avg - a.avg);
 
@@ -952,8 +1022,8 @@ function renderMetrics() {
   if ($("kpiMetricTop")) $("kpiMetricTop").textContent = byTrainee[0] ? fmtScore(byTrainee[0].avg) : "—";
   if ($("kpiMetricTopName")) $("kpiMetricTopName").textContent = byTrainee[0] ? byTrainee[0].name : "Sin datos aún";
 
-  const lastTwo = filtered.slice(-2);
-  const delta = lastTwo.length === 2 ? Number((lastTwo[1].score - lastTwo[0].score).toFixed(1)) : null;
+  const lastTwo = scores.slice(-2);
+  const delta = lastTwo.length === 2 ? Number((lastTwo[1] - lastTwo[0]).toFixed(1)) : null;
   if ($("kpiMetricDelta")) {
     $("kpiMetricDelta").textContent = delta == null ? "—" : `${delta >= 0 ? "+" : ""}${delta}`;
     $("kpiMetricDelta").className = `kpi-value ${delta > 0 ? "kpi-success" : delta < 0 ? "kpi-danger" : ""}`;
@@ -972,27 +1042,32 @@ function renderMetrics() {
   }
 
   const search = normText($("metricSearch")?.value || "");
-  const rows = [...filtered].reverse().filter(m => !search || normText(`${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note} ${dayLabel(m.day)}`).includes(search));
-  if ($("metricsCount")) $("metricsCount").textContent = `${rows.length} ${rows.length === 1 ? "registro" : "registros"}`;
-  fillTable("#metricsTable", 6, rows.map(m => `<tr>
-    <td>${dayLabel(m.day)}</td><td>${esc(TRAINEES[m.traineeIdx] || "—")}</td><td>${esc(m.category)}</td>
-    <td><strong>${m.score}</strong></td><td>${esc(m.note || "—")}</td><td>${delBtn("metrics", m, "métrica")}</td>
-  </tr>`), "Aún no hay métricas registradas.");
+  const matrixRows = filtered.filter(m => {
+    if (!search) return true;
+    const blob = normText(`${m.email || ""} ${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note || ""} ${dayLabel(m.day)}`);
+    return blob.includes(search);
+  });
+
+  if ($("metricsCount")) $("metricsCount").textContent = `${matrixRows.length} ${matrixRows.length === 1 ? "fila" : "filas"}`;
+  renderMetricsMatrix(matrixRows);
 }
 
 bindForm("metricForm", () => {
   const category = ($("metricCategory")?.value || "").trim(), score = parseScore($("metricScore")?.value, 100);
   if (!category || score === null) return null;
+  const idx = Number($("metricTrainee")?.value ?? 0);
   return ["metrics", {
-    traineeIdx: Number($("metricTrainee")?.value ?? 0),
+    traineeIdx: idx,
+    email: TRAINEES[idx] || "",
     day: Number($("metricDay")?.value ?? defaultDay()),
     category,
     score,
+    matrixValues: {},
     note: ($("metricNote")?.value || "").trim()
   }];
 }, ["metricCategory", "metricScore", "metricNote"], "Métrica guardada");
 
-["metricCategoryFilter", "metricTrendMode", "metricSearch"].forEach(id => {
+["metricCategoryFilter", "metricDayFilter", "metricTrendMode", "metricSearch"].forEach(id => {
   $(id)?.addEventListener("input", renderMetrics);
   $(id)?.addEventListener("change", renderMetrics);
 });
