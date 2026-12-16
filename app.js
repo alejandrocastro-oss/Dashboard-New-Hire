@@ -44,7 +44,14 @@ const METRIC_MATRIX_COLUMNS = [
   { key: "route_adherence", header: "Route Adherence", sheetCol: "route adherence", isPercent: true, isScoreMetric: true },
   { key: "reposition_timeliness", header: "Reposition Timeliness", sheetCol: "reposition timeliness", isPercent: false, isScoreMetric: false },
   { key: "reposition_dts", header: "Reposition DTS", sheetCol: "reposition dts", isPercent: false, isScoreMetric: false },
-  { key: "first_movement", header: "Repo. Time to 1st Movement", sheetCol: "repo. time to 1st movement", isPercent: false, isScoreMetric: false },
+  {
+    key: "first_movement",
+    header: "Repo. Time to 1st Movement",
+    sheetCol: "repo. time to 1st movement",
+    fallbackCols: ["time to 1st movement"],
+    isPercent: false,
+    isScoreMetric: false
+  },
   { key: "deliveries", header: "# Deliveries", sheetCol: "# deliveries", isPercent: false, isScoreMetric: false },
   { key: "relocations", header: "# Relocations", sheetCol: "# relocations", isPercent: false, isScoreMetric: false }
 ];
@@ -72,6 +79,8 @@ const METRICS_14_EMAILS = new Set([
   "jessica.rojas@remotics.io",
   "jose.jaimes@remotics.io",
   "karen.chaparro@remotics.io",
+  "leonardo.perez@remotics.io",
+  "luis.turribiates@remotics.io",
   "nils.aguilar@remotics.io",
   "octavio.hernandez@remotics.io",
   "oskar.dimas@remotics.io",
@@ -136,6 +145,15 @@ const parseMetric0To100 = (raw, isPercentCol = false) => {
   if (scaled < 0 || scaled > 100) return null;
   return Number(scaled.toFixed(1));
 };
+
+function getSheetColValue(row, col) {
+  const candidates = [col.sheetCol, ...(col.fallbackCols || [])];
+  for (const key of candidates) {
+    const val = row?.[key];
+    if (val != null && String(val).trim() !== "") return val;
+  }
+  return "";
+}
 
 function formatMatrixCellValue(raw, isPercent = false) {
   const s = String(raw ?? "").trim();
@@ -575,12 +593,12 @@ function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, fil
       const matrixValues = Object.fromEntries(
         METRIC_MATRIX_COLUMNS.map(col => [
           col.key,
-          formatMatrixCellValue(r[col.sheetCol], col.isPercent)
+          formatMatrixCellValue(getSheetColValue(r, col), col.isPercent)
         ])
       );
 
       const scoreEntries = METRIC_COLUMNS
-        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.sheetCol], col.pct) }))
+        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
         .filter(x => x.score !== null);
 
       const avgScore = scoreEntries.length
@@ -1526,3 +1544,4 @@ async function bootApp() {
 }
 
 bootApp();
+```[cite: 12, 13, 14, 15, 16, 17]
