@@ -142,12 +142,12 @@
         <article class="card kpi-card">
           <span class="kpi-label">Promedio del grupo</span>
           <strong id="kpiMetricAvg" class="kpi-value">—</strong>
-          <span class="kpi-sub">Escala de 0 a 100</span>
+          <span class="kpi-sub">Meta de referencia: 65</span>
         </article>
         <article class="card kpi-card">
           <span class="kpi-label">Registros de métricas</span>
           <strong id="kpiMetricCount" class="kpi-value">0</strong>
-          <span class="kpi-sub">Sheets y captura manual</span>
+          <span class="kpi-sub">Sincronizado desde Sheets</span>
         </article>
         <article class="card kpi-card">
           <span class="kpi-label">Mejor promedio</span>
@@ -165,40 +165,15 @@
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>Registrar métrica</h2>
-              <p class="card-sub">Captura manual adicional (0 a 100)</p>
+              <h2>Tendencia día por día</h2>
+              <p class="card-sub">Mejora diaria del grupo · línea verde: meta (65)</p>
             </div>
-            <span class="badge">0 a 100</span>
+            <span id="dailyImprovementDeltaBadge" class="badge">—</span>
           </div>
-          <form id="metricForm" class="stack-form">
-            <div class="form-row">
-              <label class="field">
-                <span>New hire</span>
-                <select id="metricTrainee"></select>
-              </label>
-              <label class="field">
-                <span>Día</span>
-                <select id="metricDay"></select>
-              </label>
-            </div>
-            <div class="form-row">
-              <label class="field">
-                <span>Métrica</span>
-                <input id="metricCategory" type="text" placeholder="Ej. Reposition AP %" required>
-              </label>
-              <label class="field">
-                <span>Puntaje (0–100)</span>
-                <input id="metricScore" type="number" step="0.1" min="0" max="100" placeholder="Ej. 82.5" required>
-              </label>
-            </div>
-            <label class="field">
-              <span>Nota</span>
-              <input id="metricNote" type="text" placeholder="Opcional: observación del desempeño">
-            </label>
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">Guardar métrica</button>
-            </div>
-          </form>
+          <div class="chart-box">
+            <svg id="dailyImprovementSvg" class="trend-svg"></svg>
+            <div id="dailyImprovementEmpty" class="empty-state">Se necesitan al menos dos días con datos para ver la mejora diaria.</div>
+          </div>
         </article>
 
         <article class="card">
@@ -228,9 +203,9 @@
         <div class="card-head">
           <div>
             <h2>Promedio por new hire</h2>
-            <p class="card-sub">Desempeño acumulado en métricas</p>
+            <p class="card-sub">Desempeño acumulado en métricas (meta: 65)</p>
           </div>
-          <span class="badge">0 a 100</span>
+          <span class="badge">0 a 65</span>
         </div>
         <div id="metricBarsContainer" class="bars-list"></div>
       </section>
