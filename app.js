@@ -192,7 +192,6 @@ function getSheetColValue(row, col) {
 function computeThreeMetricScore0To100(row) {
   const scores = [];
 
-  // 1. Reposition AP % (escala 0 - 100)
   const apParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[0]));
   if (apParsed) {
     const apVal = !apParsed.hasPercent && apParsed.num >= 0 && apParsed.num <= 1
@@ -201,14 +200,12 @@ function computeThreeMetricScore0To100(row) {
     if (apVal >= 0 && apVal <= 100) scores.push(apVal);
   }
 
-  // 2. Reposition DTS (meta 1.4 -> 100 pts, escala 0 - 100)
   const dtsParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[3]));
   if (dtsParsed && dtsParsed.num >= 0) {
     const dtsScore = Math.min(100, Math.max(0, (dtsParsed.num / 1.4) * 100));
     scores.push(dtsScore);
   }
 
-  // 3. Repo. Time to 1st Movement (meta <= 30s -> 100 pts; escala 0 - 100 hasta 60s)
   const fmParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[4]));
   if (fmParsed && fmParsed.num >= 0) {
     const sec = fmParsed.num;
@@ -1269,8 +1266,54 @@ function renderMetrics() {
 });
 
 /* =========================================================
-   INCIDENTES
+   INCIDENTES (RESUMEN POR TRAINEE EN TIEMPO REAL)
    ========================================================= */
+function renderIncidentTraineeSummary(list) {
+  const summaryMap = new Map();
+
+  for (const inc of list) {
+    const label = inc.traineeIdx >= 0 && TRAINEES[inc.traineeIdx]
+      ? TRAINEES[inc.traineeIdx]
+      : (inc.rawOperatorLabel ? `Op. ${inc.rawOperatorLabel}` : "Desconocido");
+    const key = inc.traineeIdx >= 0 ? `idx_${inc.traineeIdx}` : `raw_${normText(label)}`;
+
+    if (!summaryMap.has(key)) {
+      summaryMap.set(key, {
+        name: label,
+        total: 0,
+        sopYes: 0,
+        sopNo: 0
+      });
+    }
+
+    const row = summaryMap.get(key);
+    const isSop = (inc.sopViolation || parseSopViolation(inc.severity)) === "Yes";
+    row.total += 1;
+    if (isSop) row.sopYes += 1;
+    else row.sopNo += 1;
+  }
+
+  const rows = [...summaryMap.values()].sort((a, b) =>
+    b.total - a.total || b.sopYes - a.sopYes || a.name.localeCompare(b.name)
+  );
+
+  if ($("incidentSummaryCount")) {
+    $("incidentSummaryCount").textContent = `${rows.length} ${rows.length === 1 ? "trainee" : "trainees"}`;
+  }
+
+  fillTable(
+    "#incidentSummaryTable",
+    4,
+    rows.map(r => `<tr>
+      <td>${esc(r.name)}</td>
+      <td><strong>${r.total}</strong></td>
+      <td><span class="status-pill ${r.sopYes > 0 ? "pill-high" : "pill-pending"}">${r.sopYes}</span></td>
+      <td><span class="status-pill ${r.sopNo > 0 ? "pill-good" : "pill-pending"}">${r.sopNo}</span></td>
+    </tr>`),
+    "Ningún trainee tiene incidentes registrados."
+  );
+}
+
 function renderIncidents() {
   const list = suiteState.incidents;
   const sopYes = list.filter(i => (i.sopViolation || parseSopViolation(i.severity)) === "Yes").length;
@@ -1279,6 +1322,8 @@ function renderIncidents() {
   if ($("kpiIncidentsSopYes")) $("kpiIncidentsSopYes").textContent = sopYes;
   if ($("kpiIncidentsSopNo")) $("kpiIncidentsSopNo").textContent = sopNo;
   if ($("kpiIncidentsTrainees")) $("kpiIncidentsTrainees").textContent = `${new Set(list.filter(i => i.traineeIdx >= 0).map(i => i.traineeIdx)).size} de ${TRAINEES.length}`;
+
+  renderIncidentTraineeSummary(list);
 
   const counts = TRAINEES.map((name, idx) => ({ name, count: list.filter(i => i.traineeIdx === idx).length }))
     .filter(x => x.count > 0).sort((a, b) => b.count - a.count);
@@ -1310,21 +1355,6 @@ function renderIncidents() {
       <td><span class="status-pill ${pill}">${esc(label)}</span></td><td>${descHtml}</td></tr>`;
   }), "No hay incidentes para mostrar.");
 }
-
-bindForm("incidentForm", () => {
-  const description = ($("incidentDesc")?.value || "").trim();
-  if (!description) return null;
-  const idx = Number($("incidentTrainee")?.value ?? 0);
-  return ["incidents", {
-    traineeIdx: idx,
-    rawOperatorLabel: String(idx + 1),
-    day: Number($("incidentDay")?.value ?? defaultDay()),
-    type: ($("incidentType")?.value || "").trim() || "Incidente",
-    sopViolation: $("incidentSop")?.value || "No",
-    issueKey: extractIssueKey(description),
-    description
-  }];
-}, ["incidentDesc"], "Incidente registrado");
 
 $("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
 
@@ -1469,11 +1499,11 @@ function populateSelects() {
   }
   const opts = TRAINEES.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
   const dayOpts = ACTIVE_DAYS.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("");
-  ["incidentTrainee", "auditTrainee", "quizTrainee"].forEach(id => {
+  ["auditTrainee", "quizTrainee"].forEach(id => {
     const el = $(id);
     if (el) el.innerHTML = opts;
   });
-  ["incidentDay", "auditDay", "quizDay"].forEach(id => {
+  ["auditDay", "quizDay"].forEach(id => {
     const el = $(id);
     if (el) { el.innerHTML = dayOpts; el.value = String(activeDay); }
   });
@@ -1484,7 +1514,7 @@ function populateSelects() {
 
 $("daySelect")?.addEventListener("change", e => {
   activeDay = Number(e.target.value);
-  ["incidentDay", "auditDay", "quizDay"].forEach(id => {
+  ["auditDay", "quizDay"].forEach(id => {
     const el = $(id);
     if (el) el.value = String(activeDay);
   });
