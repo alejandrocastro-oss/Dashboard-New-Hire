@@ -14,6 +14,7 @@ const TRAINEES = [
 const SUPABASE_URL = "https://drrlvoitobzhxkfgfpvl.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-";
 const SHEET_ID = "1J3nTbYewUffMjQ5OHSFtZtMwU5IMCIv2yTqCEFwNDGc";
+const METRICS_SHEET_ID = "1icays0K-OsxlRhEKK08hv3MXymE6Z84VTmhdnSCJcgE";
 const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
 const YEAR = new Date().getFullYear();
 const FESTIVOS_DIC = [24, 25];
@@ -29,22 +30,23 @@ const DIRTY_KEY = "new_hire_dirty_v1";
 const CLOUD = true;
 const POLL_INTERVAL_MS = 3000;
 
-// Configura aquí una entrada por cada pestaña diaria de métricas en Google Sheets.
-// Cambia cada gid por el GID real de la pestaña de ese día.
+// Pestañas diarias del libro Scorecard New Hires - Wave A.
+// Agrega aquí nuevos días (como Dec 16th) cuando tengas su gid.
 const SHEET_DAILY_METRICS = [
-  { day: 14, gid: "878931927", filterByAllowedEmails: true }
-  // { day: 15, gid: "0", filterByAllowedEmails: true },
-  // { day: 16, gid: "0", filterByAllowedEmails: true }
+  { day: 11, gid: "0", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
+  { day: 14, gid: "569010896", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
+  { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
 
 // Columnas de métricas para la matriz y puntajes
 const METRIC_MATRIX_COLUMNS = [
   { key: "reposition_ap", header: "Reposition AP %", sheetCol: "reposition ap %", isPercent: true, isScoreMetric: true },
   { key: "route_adherence", header: "Route Adherence", sheetCol: "route adherence", isPercent: true, isScoreMetric: true },
-  { key: "deliveries", header: "# Deliveries", sheetCol: "# deliveries", isPercent: false, isScoreMetric: false },
-  { key: "relocations", header: "# Relocations", sheetCol: "# relocations", isPercent: false, isScoreMetric: false },
+  { key: "reposition_timeliness", header: "Reposition Timeliness", sheetCol: "reposition timeliness", isPercent: false, isScoreMetric: false },
   { key: "reposition_dts", header: "Reposition DTS", sheetCol: "reposition dts", isPercent: false, isScoreMetric: false },
-  { key: "first_movement", header: "Repo. Time to 1st Movement", sheetCol: "repo. time to 1st movement", isPercent: false, isScoreMetric: false }
+  { key: "first_movement", header: "Repo. Time to 1st Movement", sheetCol: "repo. time to 1st movement", isPercent: false, isScoreMetric: false },
+  { key: "deliveries", header: "# Deliveries", sheetCol: "# deliveries", isPercent: false, isScoreMetric: false },
+  { key: "relocations", header: "# Relocations", sheetCol: "# relocations", isPercent: false, isScoreMetric: false }
 ];
 
 const METRIC_COLUMNS = METRIC_MATRIX_COLUMNS
@@ -137,10 +139,12 @@ const parseMetric0To100 = (raw, isPercentCol = false) => {
 function formatMatrixCellValue(raw, isPercent = false) {
   const s = String(raw ?? "").trim();
   if (!s || normText(s) === "null" || normText(s) === "n/a") return "—";
-  const num = Number(s.replace(",", "."));
+  const cleaned = s.replace("%", "").replace(",", ".").trim();
+  const num = Number(cleaned);
   if (Number.isNaN(num)) return s;
   if (isPercent) {
-    const pct = num >= 0 && num <= 1 ? num * 100 : num;
+    const hasExplicitPercent = s.includes("%");
+    const pct = !hasExplicitPercent && num >= 0 && num <= 1 ? num * 100 : num;
     return `${Number(pct.toFixed(1))}%`;
   }
   if (Number.isInteger(num)) return String(num);
@@ -553,10 +557,11 @@ function parseCsv(text) {
   return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
-function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = true }) {
+function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, filterByAllowedEmails = true }) {
   return {
     section: "metrics",
     day,
+    sheetId: String(sheetId || SHEET_ID),
     gid: String(gid),
     who: r => r["remote supervisor (rs)"] || r["remote supervisor"] || r.trainee || "",
     map: (r, i, t) => {
@@ -604,6 +609,7 @@ function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = true })
 const SHEETS = {
   attendance: {
     section: "attendance",
+    sheetId: SHEET_ID,
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -626,6 +632,7 @@ const SHEETS = {
   ),
   incidents: {
     section: "incidents",
+    sheetId: SHEET_ID,
     gid: "0",
     who: r => r["operator id"] || r.operatorid || "",
     map: (r, i, t) => {
@@ -649,6 +656,7 @@ const SHEETS = {
   },
   audits: {
     section: "audits",
+    sheetId: SHEET_ID,
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -662,6 +670,7 @@ const SHEETS = {
   },
   quizzes: {
     section: "quizzes",
+    sheetId: SHEET_ID,
     gid: "0",
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
@@ -675,8 +684,9 @@ const SHEETS = {
   }
 };
 
-async function fetchSheetRows(gid) {
-  const res = await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${encodeURIComponent(gid)}&t=${Date.now()}`);
+async function fetchSheetRows(gid, spreadsheetId = SHEET_ID) {
+  const targetSheetId = encodeURIComponent(spreadsheetId || SHEET_ID);
+  const res = await fetch(`https://docs.google.com/spreadsheets/d/${targetSheetId}/export?format=csv&gid=${encodeURIComponent(gid)}&t=${Date.now()}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
   if (/^\s*<!doctype html|<html/i.test(text)) throw new Error("Hoja no pública o gid inválido");
@@ -684,12 +694,14 @@ async function fetchSheetRows(gid) {
 }
 
 async function syncSheets(silent = false) {
-  if (!SHEET_ID) return;
+  if (!SHEET_ID && !METRICS_SHEET_ID) return;
   const btn = $("syncSheetsBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Sincronizando…"; }
   try {
     const entries = Object.entries(SHEETS);
-    const results = await Promise.allSettled(entries.map(([, cfg]) => fetchSheetRows(cfg.gid)));
+    const results = await Promise.allSettled(
+      entries.map(([, cfg]) => fetchSheetRows(cfg.gid, cfg.sheetId))
+    );
     let okCount = 0, addedItems = 0, stateChanged = false;
 
     results.forEach((res, i) => {
