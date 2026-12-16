@@ -30,15 +30,12 @@ const DIRTY_KEY = "new_hire_dirty_v1";
 const CLOUD = true;
 const POLL_INTERVAL_MS = 3000;
 
-// Pestañas diarias del libro Scorecard New Hires - Wave A.
-// Agrega aquí nuevos días (como Dec 16th) cuando tengas su gid.
 const SHEET_DAILY_METRICS = [
   { day: 11, gid: "0", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
   { day: 14, gid: "569010896", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
   { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
 
-// Columnas de métricas para la matriz y puntajes
 const METRIC_MATRIX_COLUMNS = [
   { key: "reposition_ap", header: "Reposition AP %", sheetCol: "reposition ap %", isPercent: true, isScoreMetric: true },
   { key: "route_adherence", header: "Route Adherence", sheetCol: "route adherence", isPercent: true, isScoreMetric: true },
@@ -249,7 +246,7 @@ function persistLocal() {
     localStorage.setItem(SUITE_KEY, JSON.stringify(suiteState));
     localStorage.setItem(DIRTY_KEY, JSON.stringify(dirty));
   } catch {
-    // Ignorar errores de cuota o modo privado en almacenamiento local
+    // Ignorar errores de cuota o modo privado
   }
 }
 
@@ -1544,4 +1541,3 @@ async function bootApp() {
 }
 
 bootApp();
-```[cite: 12, 13, 14, 15, 16, 17]
