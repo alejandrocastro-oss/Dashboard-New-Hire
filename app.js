@@ -36,21 +36,65 @@ const SHEET_DAILY_METRICS = [
   { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
 
+// Goals de métricas:
+// - reposition_ap: goal 65% (>= 65 verde, 60..64.9 amarillo, < 60 rojo)
+// - reposition_dts: goal 1.4 (>= 1.4 verde, 1.2..1.39 amarillo, < 1.2 rojo)
+// - first_movement: goal > 30 seg (> 30 verde, 20..30 amarillo, < 20 rojo)
+// - Las demás columnas se mantienen neutras.
 const METRIC_MATRIX_COLUMNS = [
-  { key: "reposition_ap", header: "Reposition AP %", sheetCol: "reposition ap %", isPercent: true, isScoreMetric: true },
-  { key: "route_adherence", header: "Route Adherence", sheetCol: "route adherence", isPercent: true, isScoreMetric: true },
-  { key: "reposition_timeliness", header: "Reposition Timeliness", sheetCol: "reposition timeliness", isPercent: false, isScoreMetric: false },
-  { key: "reposition_dts", header: "Reposition DTS", sheetCol: "reposition dts", isPercent: false, isScoreMetric: false },
+  {
+    key: "reposition_ap",
+    header: "Reposition AP %",
+    sheetCol: "reposition ap %",
+    isPercent: true,
+    isScoreMetric: true,
+    goalRule: { type: "ap", goal: 65, nearMin: 60 }
+  },
+  {
+    key: "route_adherence",
+    header: "Route Adherence",
+    sheetCol: "route adherence",
+    isPercent: true,
+    isScoreMetric: true
+  },
+  {
+    key: "reposition_timeliness",
+    header: "Reposition Timeliness",
+    sheetCol: "reposition timeliness",
+    isPercent: false,
+    isScoreMetric: false
+  },
+  {
+    key: "reposition_dts",
+    header: "Reposition DTS",
+    sheetCol: "reposition dts",
+    isPercent: false,
+    isScoreMetric: false,
+    goalRule: { type: "dts", goal: 1.4, nearMin: 1.2 }
+  },
   {
     key: "first_movement",
     header: "Repo. Time to 1st Movement",
     sheetCol: "repo. time to 1st movement",
     fallbackCols: ["time to 1st movement"],
     isPercent: false,
+    isScoreMetric: false,
+    goalRule: { type: "first_movement_gt", goal: 30, nearMin: 20 }
+  },
+  {
+    key: "deliveries",
+    header: "# Deliveries",
+    sheetCol: "# deliveries",
+    isPercent: false,
     isScoreMetric: false
   },
-  { key: "deliveries", header: "# Deliveries", sheetCol: "# deliveries", isPercent: false, isScoreMetric: false },
-  { key: "relocations", header: "# Relocations", sheetCol: "# relocations", isPercent: false, isScoreMetric: false }
+  {
+    key: "relocations",
+    header: "# Relocations",
+    sheetCol: "# relocations",
+    isPercent: false,
+    isScoreMetric: false
+  }
 ];
 
 const METRIC_COLUMNS = METRIC_MATRIX_COLUMNS
@@ -165,6 +209,51 @@ function formatMatrixCellValue(raw, isPercent = false) {
   }
   if (Number.isInteger(num)) return String(num);
   return String(Number(num.toFixed(2)));
+}
+
+function parseNumericCellForGoal(displayVal, isPercent = false) {
+  const s = String(displayVal ?? "").trim();
+  if (!s || s === "—") return null;
+  const cleaned = s.replace("%", "").replace(",", ".").trim();
+  const num = Number(cleaned);
+  if (Number.isNaN(num)) return null;
+  if (isPercent && !s.includes("%") && num >= 0 && num <= 1) return num * 100;
+  return num;
+}
+
+function getGoalTone(displayVal, col) {
+  const rule = col.goalRule;
+  if (!rule) return "neutral";
+  const num = parseNumericCellForGoal(displayVal, col.isPercent);
+  if (num == null) return "neutral";
+
+  if (rule.type === "ap" || rule.type === "dts") {
+    if (num >= rule.goal) return "good";
+    if (num >= rule.nearMin) return "near";
+    return "bad";
+  }
+
+  if (rule.type === "first_movement_gt") {
+    if (num > rule.goal) return "good";
+    if (num >= rule.nearMin) return "near";
+    return "bad";
+  }
+
+  return "neutral";
+}
+
+function toneToCellClass(tone) {
+  if (tone === "good") return "cell-present";
+  if (tone === "near") return "cell-near";
+  if (tone === "bad") return "cell-absent";
+  return "cell-empty";
+}
+
+function toneInlineStyle(tone) {
+  if (tone === "near") {
+    return ' style="color:#eab308;background:rgba(234,179,8,0.12);font-weight:600;"';
+  }
+  return "";
 }
 
 function parseScore(raw, max = 100) {
@@ -1048,8 +1137,10 @@ function renderMetricsMatrix(items) {
       const displayVal = rawVal && rawVal !== "—"
         ? rawVal
         : (col.isScoreMetric && m.score != null && m.score > 0 ? `${m.score}%` : "—");
-      const cls = displayVal === "—" ? "cell-empty" : "cell-present";
-      return `<td class="${cls}">${esc(displayVal)}</td>`;
+      const tone = displayVal === "—" ? "neutral" : getGoalTone(displayVal, col);
+      const cls = toneToCellClass(tone);
+      const inlineStyle = toneInlineStyle(tone);
+      return `<td class="${cls}"${inlineStyle}>${esc(displayVal)}</td>`;
     }).join("");
 
     return `<tr>
@@ -1103,7 +1194,7 @@ function renderMetrics() {
 
   if ($("metricBarsContainer")) {
     $("metricBarsContainer").innerHTML = byTrainee.length
-      ? byTrainee.map(x => barRow(x.name, `${x.avg} / 100`, x.avg, x.avg >= 85 ? "good" : x.avg < 70 ? "bad" : "warn")).join("")
+      ? byTrainee.map(x => barRow(x.name, `${x.avg} / 100`, x.avg, x.avg >= 65 ? "good" : x.avg >= 60 ? "warn" : "bad")).join("")
       : `<div class="empty-state">Aún no hay métricas registradas.</div>`;
   }
 
