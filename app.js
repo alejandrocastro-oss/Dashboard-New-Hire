@@ -22,7 +22,7 @@ const EXCLUDE_WEEKENDS = false;
 const SHEET_DATE_DMY = true;
 const PASS_AUDIT = 85;
 const PASS_QUIZ = 80;
-const METRIC_GOAL_BASE = 65;
+const METRIC_GOAL_LINE = 65;
 
 const ATT_KEY = "new_hire_attendance_dec_v1";
 const SUITE_KEY = "new_hire_serve_suite_v1";
@@ -56,7 +56,7 @@ const METRIC_MATRIX_COLUMNS = [
     header: "Route Adherence",
     sheetCol: "route adherence",
     isPercent: true,
-    isScoreMetric: true
+    isScoreMetric: false
   },
   {
     key: "reposition_timeliness",
@@ -70,7 +70,7 @@ const METRIC_MATRIX_COLUMNS = [
     header: "Reposition DTS",
     sheetCol: "reposition dts",
     isPercent: false,
-    isScoreMetric: false,
+    isScoreMetric: true,
     goalRule: { type: "dts", goal: 1.4, nearMin: 1.2 }
   },
   {
@@ -79,7 +79,7 @@ const METRIC_MATRIX_COLUMNS = [
     sheetCol: "repo. time to 1st movement",
     fallbackCols: ["time to 1st movement"],
     isPercent: false,
-    isScoreMetric: false,
+    isScoreMetric: true,
     goalRule: { type: "first_movement_lt", goal: 30, nearMax: 40 }
   },
   {
@@ -97,10 +97,6 @@ const METRIC_MATRIX_COLUMNS = [
     isScoreMetric: false
   }
 ];
-
-const METRIC_COLUMNS = METRIC_MATRIX_COLUMNS
-  .filter(c => c.isScoreMetric)
-  .map(c => ({ key: c.sheetCol, label: c.header, pct: c.isPercent }));
 
 const ACTIVE_DAYS = [];
 for (let d = 7; d <= 29; d++) {
@@ -177,16 +173,12 @@ const ticketLinkHtml = (key, fallbackText) => {
   return esc(fallbackText || key || "—");
 };
 
-const parseMetric0To100 = (raw, isPercentCol = false) => {
+function parseRawNumber(raw) {
   const s = String(raw ?? "").trim().replace(",", ".");
   if (!s || normText(s) === "null" || normText(s) === "n/a") return null;
   const n = Number(s.replace("%", "").trim());
-  if (Number.isNaN(n)) return null;
-  const hasExplicitPercent = s.includes("%");
-  const scaled = isPercentCol && !hasExplicitPercent && n >= 0 && n <= 1 ? n * 100 : n;
-  if (scaled < 0 || scaled > 100) return null;
-  return Number(scaled.toFixed(1));
-};
+  return Number.isNaN(n) ? null : { num: n, hasPercent: s.includes("%") };
+}
 
 function getSheetColValue(row, col) {
   const candidates = [col.sheetCol, ...(col.fallbackCols || [])];
@@ -195,6 +187,37 @@ function getSheetColValue(row, col) {
     if (val != null && String(val).trim() !== "") return val;
   }
   return "";
+}
+
+function computeThreeMetricScore0To100(row) {
+  const scores = [];
+
+  // 1. Reposition AP % (escala 0 - 100)
+  const apParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[0]));
+  if (apParsed) {
+    const apVal = !apParsed.hasPercent && apParsed.num >= 0 && apParsed.num <= 1
+      ? apParsed.num * 100
+      : apParsed.num;
+    if (apVal >= 0 && apVal <= 100) scores.push(apVal);
+  }
+
+  // 2. Reposition DTS (meta 1.4 -> 100 pts, escala 0 - 100)
+  const dtsParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[3]));
+  if (dtsParsed && dtsParsed.num >= 0) {
+    const dtsScore = Math.min(100, Math.max(0, (dtsParsed.num / 1.4) * 100));
+    scores.push(dtsScore);
+  }
+
+  // 3. Repo. Time to 1st Movement (meta <= 30s -> 100 pts; escala 0 - 100 hasta 60s)
+  const fmParsed = parseRawNumber(getSheetColValue(row, METRIC_MATRIX_COLUMNS[4]));
+  if (fmParsed && fmParsed.num >= 0) {
+    const sec = fmParsed.num;
+    const fmScore = sec <= 30 ? 100 : Math.max(0, ((60 - sec) / 30) * 100);
+    scores.push(fmScore);
+  }
+
+  if (!scores.length) return null;
+  return Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1));
 }
 
 function formatMatrixCellValue(raw, isPercent = false) {
@@ -684,17 +707,10 @@ function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, fil
         ])
       );
 
-      const scoreEntries = METRIC_COLUMNS
-        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
-        .filter(x => x.score !== null);
-
-      const avgScore = scoreEntries.length
-        ? Number((scoreEntries.reduce((a, b) => a + b.score, 0) / scoreEntries.length).toFixed(1))
-        : null;
-
+      const avgScore = computeThreeMetricScore0To100(r);
       if (avgScore === null && Object.values(matrixValues).every(v => v === "—")) return null;
 
-      const catLabel = scoreEntries.length === 1 ? scoreEntries[0].label : "Reposition AP %";
+      const catLabel = "AP %, DTS y 1st Movement";
       const noteParts = METRIC_MATRIX_COLUMNS
         .filter(c => matrixValues[c.key] !== "—")
         .map(c => `${c.header}: ${matrixValues[c.key]}`);
@@ -1080,7 +1096,7 @@ function bindForm(formId, buildItem, clearIds, msg) {
 }
 
 /* =========================================================
-   MÉTRICAS (MATRIZ POR CORREO, TENDENCIA DIARIA Y ESCALA 65)
+   MÉTRICAS (MATRIZ POR CORREO, TENDENCIA DIARIA Y ESCALA 100)
    ========================================================= */
 function isAllowedMetricRecord(m) {
   if (m.email) return isAllowedMetrics14Email(m.email);
@@ -1111,39 +1127,7 @@ function deduplicateMetricItems(items) {
   return [...dedupedMap.values()];
 }
 
-function hideManualMetricBox() {
-  const form = $("metricForm");
-  if (!form) return;
-  const card = form.closest(".card, .panel, .box, section, article") || form.parentElement;
-  if (card) card.style.display = "none";
-}
-
-function ensureDailyImprovementSlot() {
-  if ($("dailyImprovementSvg")) return;
-  const trendSvg = $("metricTrendSvg");
-  const trendCard = trendSvg?.closest(".card, .panel, .box, section, article") || trendSvg?.parentElement;
-  const gridContainer = trendCard?.parentElement;
-  if (!gridContainer || !trendCard) return;
-
-  const slot = document.createElement("div");
-  slot.id = "dailyImprovementCard";
-  slot.className = trendCard.className || "card";
-  slot.innerHTML = `
-    <div class="card-head" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-      <div>
-        <h3 style="margin:0;">Mejora día por día</h3>
-        <small style="color:var(--muted,#8ea5ad);">Promedio diario de la cohorte para ver evolución (meta: ${METRIC_GOAL_BASE})</small>
-      </div>
-      <span id="dailyImprovementDeltaBadge" class="badge-info">—</span>
-    </div>
-    <svg id="dailyImprovementSvg" style="width:100%;height:220px;display:block;"></svg>
-    <div id="dailyImprovementEmpty" class="empty-state" style="display:none;">Se necesitan al menos 2 días con datos para graficar la mejora diaria.</div>
-  `;
-  gridContainer.insertBefore(slot, trendCard);
-}
-
 function renderDailyImprovementChart(list) {
-  ensureDailyImprovementSlot();
   const byDayMap = new Map();
   for (const item of list) {
     if (typeof item.score !== "number" || item.score <= 0) continue;
@@ -1158,7 +1142,7 @@ function renderDailyImprovementChart(list) {
     .map(([d, vals]) => ({ day: d, label: dayLabel(d), value: avg(vals) }))
     .filter(p => p.value != null);
 
-  renderTrendChart("dailyImprovementSvg", "dailyImprovementEmpty", dailyPoints, METRIC_GOAL_BASE, 100);
+  renderTrendChart("dailyImprovementSvg", "dailyImprovementEmpty", dailyPoints, METRIC_GOAL_LINE, 100);
 
   const badge = $("dailyImprovementDeltaBadge");
   if (badge) {
@@ -1217,8 +1201,6 @@ function renderMetricsMatrix(items) {
 }
 
 function renderMetrics() {
-  hideManualMetricBox();
-
   const list = deduplicateMetricItems(suiteState.metrics.filter(isAllowedMetricRecord));
   const catFilter = $("metricCategoryFilter")?.value || "ALL";
   const dayFilter = $("metricDayFilter")?.value || "ALL";
@@ -1265,9 +1247,8 @@ function renderMetrics() {
   if ($("metricBarsContainer")) {
     $("metricBarsContainer").innerHTML = byTrainee.length
       ? byTrainee.map(x => {
-          const pctOf65 = (x.avg / METRIC_GOAL_BASE) * 100;
-          const tone = x.avg >= METRIC_GOAL_BASE ? "good" : x.avg >= 60 ? "warn" : "bad";
-          return barRow(x.name, `${x.avg} / ${METRIC_GOAL_BASE}`, pctOf65, tone);
+          const tone = x.avg >= 80 ? "good" : x.avg >= 65 ? "warn" : "bad";
+          return barRow(x.name, `${x.avg} / 100`, x.avg, tone);
         }).join("")
       : `<div class="empty-state">Aún no hay métricas registradas.</div>`;
   }
@@ -1488,11 +1469,11 @@ function populateSelects() {
   }
   const opts = TRAINEES.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
   const dayOpts = ACTIVE_DAYS.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("");
-  ["metricTrainee", "incidentTrainee", "auditTrainee", "quizTrainee"].forEach(id => {
+  ["incidentTrainee", "auditTrainee", "quizTrainee"].forEach(id => {
     const el = $(id);
     if (el) el.innerHTML = opts;
   });
-  ["metricDay", "incidentDay", "auditDay", "quizDay"].forEach(id => {
+  ["incidentDay", "auditDay", "quizDay"].forEach(id => {
     const el = $(id);
     if (el) { el.innerHTML = dayOpts; el.value = String(activeDay); }
   });
@@ -1503,7 +1484,7 @@ function populateSelects() {
 
 $("daySelect")?.addEventListener("change", e => {
   activeDay = Number(e.target.value);
-  ["metricDay", "incidentDay", "auditDay", "quizDay"].forEach(id => {
+  ["incidentDay", "auditDay", "quizDay"].forEach(id => {
     const el = $(id);
     if (el) el.value = String(activeDay);
   });
