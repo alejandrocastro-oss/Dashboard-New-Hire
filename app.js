@@ -129,9 +129,10 @@ const ticketLinkHtml = (key, fallbackText) => {
 const parseMetric0To100 = (raw, isPercentCol = false) => {
   const s = String(raw ?? "").trim().replace(",", ".");
   if (!s || normText(s) === "null" || normText(s) === "n/a") return null;
-  const n = Number(s);
+  const n = Number(s.replace("%", "").trim());
   if (Number.isNaN(n)) return null;
-  const scaled = isPercentCol && n >= 0 && n <= 1 ? n * 100 : n;
+  const hasExplicitPercent = s.includes("%");
+  const scaled = isPercentCol && !hasExplicitPercent && n >= 0 && n <= 1 ? n * 100 : n;
   if (scaled < 0 || scaled > 100) return null;
   return Number(scaled.toFixed(1));
 };
@@ -320,8 +321,9 @@ async function pushDirty() {
   }
 
   const delIds = Object.entries(dirty.suite).filter(([, v]) => v === "deleted").map(([id]) => id);
-  if (delIds.length) {
-    await sbDelete("suite_items", `?id=in.(${delIds.map(id => `"${id.replace(/"/g, "")}"`).join(",")})`);
+  for (let i = 0; i < delIds.length; i += 100) {
+    const chunk = delIds.slice(i, i + 100);
+    await sbDelete("suite_items", `?id=in.(${chunk.map(id => `"${id.replace(/"/g, "")}"`).join(",")})`);
   }
 
   const dirtySuiteIds = new Set(
@@ -578,7 +580,7 @@ function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, fil
       );
 
       const scoreEntries = METRIC_COLUMNS
-        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.key], col.pct) }))
+        .map(col => ({ label: col.label, score: parseMetric0To100(r[col.sheetCol], col.pct) }))
         .filter(x => x.score !== null);
 
       const avgScore = scoreEntries.length
@@ -592,8 +594,9 @@ function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, fil
         .filter(c => matrixValues[c.key] !== "—")
         .map(c => `${c.header}: ${matrixValues[c.key]}`);
 
+      const safeEmailId = email.replace(/[^a-z0-9]+/g, "_");
       return {
-        id: `gs_met_${day}_${i}`,
+        id: `gs_met_${day}_${safeEmailId}_${i}`,
         traineeIdx: t,
         email,
         day,
@@ -730,16 +733,18 @@ async function syncSheets(silent = false) {
       } else {
         const sec = cfg.section;
         const prefix = sec === "metrics" && cfg.day != null ? `gs_met_${cfg.day}_` : null;
-        const kept = suiteState[sec].filter(x => {
+        const removedItems = suiteState[sec].filter(x => {
           const idStr = String(x.id);
-          if (!idStr.startsWith("gs_")) return true;
-          if (prefix) return !idStr.startsWith(prefix);
-          return false;
+          if (!idStr.startsWith("gs_")) return false;
+          if (prefix) return idStr.startsWith(prefix);
+          return true;
         });
+        const kept = suiteState[sec].filter(x => !removedItems.some(r => r.id === x.id));
         const merged = [...kept, ...mapped];
         if (JSON.stringify(merged) !== JSON.stringify(suiteState[sec])) {
+          removedItems.forEach(r => markDirty("suite", r.id, true));
           suiteState[sec] = merged;
-          merged.forEach(it => markDirty("suite", it.id));
+          merged.forEach(it => markDirty("suite", it.id, false));
           stateChanged = true;
           addedItems += mapped.length;
         }
@@ -976,22 +981,51 @@ function isAllowedMetricRecord(m) {
   return m.traineeIdx >= 0 && m.traineeIdx <= 15;
 }
 
+function deduplicateMetricItems(items) {
+  const dedupedMap = new Map();
+  for (const m of items) {
+    const key = `${Number(m.day)}::${String(m.email || m.traineeIdx || "").trim().toLowerCase()}`;
+    if (!dedupedMap.has(key)) {
+      dedupedMap.set(key, m);
+    } else {
+      const prev = dedupedMap.get(key);
+      const mergedVals = { ...(prev.matrixValues || {}) };
+      for (const [k, v] of Object.entries(m.matrixValues || {})) {
+        if ((!mergedVals[k] || mergedVals[k] === "—") && v && v !== "—") {
+          mergedVals[k] = v;
+        }
+      }
+      dedupedMap.set(key, {
+        ...prev,
+        score: m.score || prev.score,
+        matrixValues: mergedVals
+      });
+    }
+  }
+  return [...dedupedMap.values()];
+}
+
 function renderMetricsMatrix(items) {
   const headEl = $("metricsMatrixHead");
   const bodyEl = $("metricsMatrixBody");
   if (!headEl || !bodyEl) return;
+
+  const uniqueItems = deduplicateMetricItems(items);
+  if ($("metricsCount")) {
+    $("metricsCount").textContent = `${uniqueItems.length} ${uniqueItems.length === 1 ? "fila" : "filas"}`;
+  }
 
   headEl.innerHTML = `<tr>
     <th>Correo</th>
     ${METRIC_MATRIX_COLUMNS.map(col => `<th>${esc(col.header)}</th>`).join("")}
   </tr>`;
 
-  if (!items.length) {
+  if (!uniqueItems.length) {
     bodyEl.innerHTML = `<tr><td colspan="${METRIC_MATRIX_COLUMNS.length + 1}" class="empty-state">No hay métricas para los correos permitidos con este filtro.</td></tr>`;
     return;
   }
 
-  bodyEl.innerHTML = items.map(m => {
+  bodyEl.innerHTML = uniqueItems.map(m => {
     const emailLabel = m.email || (m.traineeIdx >= 0 && TRAINEES[m.traineeIdx] ? TRAINEES[m.traineeIdx] : "—");
     const vals = m.matrixValues || {};
     const cells = METRIC_MATRIX_COLUMNS.map(col => {
@@ -1011,7 +1045,7 @@ function renderMetricsMatrix(items) {
 }
 
 function renderMetrics() {
-  const list = suiteState.metrics.filter(isAllowedMetricRecord);
+  const list = deduplicateMetricItems(suiteState.metrics.filter(isAllowedMetricRecord));
   const catFilter = $("metricCategoryFilter")?.value || "ALL";
   const dayFilter = $("metricDayFilter")?.value || "ALL";
 
@@ -1065,7 +1099,6 @@ function renderMetrics() {
     return blob.includes(search);
   });
 
-  if ($("metricsCount")) $("metricsCount").textContent = `${matrixRows.length} ${matrixRows.length === 1 ? "fila" : "filas"}`;
   renderMetricsMatrix(matrixRows);
 }
 
