@@ -259,45 +259,27 @@
       </section>
 
       <section class="two-col">
-        <article class="card">
+        <article class="card table-card">
           <div class="card-head">
             <div>
-              <h2>Registrar incidente</h2>
-              <p class="card-sub">Captura manual de incidencias o tickets</p>
+              <h2>Resumen por trainee con incidentes</h2>
+              <p class="card-sub">Actualización automática · Total, SOP Violation y NO SOP Violation</p>
             </div>
+            <span id="incidentSummaryCount" class="badge">0 trainees</span>
           </div>
-          <form id="incidentForm" class="stack-form">
-            <div class="form-row">
-              <label class="field">
-                <span>New hire</span>
-                <select id="incidentTrainee"></select>
-              </label>
-              <label class="field">
-                <span>Día</span>
-                <select id="incidentDay"></select>
-              </label>
-            </div>
-            <div class="form-row">
-              <label class="field">
-                <span>Tipo / Criterio</span>
-                <input id="incidentType" type="text" placeholder="Ej. Jira Incident">
-              </label>
-              <label class="field">
-                <span>SOP Violation</span>
-                <select id="incidentSop">
-                  <option value="No">No</option>
-                  <option value="Yes">Yes</option>
-                </select>
-              </label>
-            </div>
-            <label class="field">
-              <span>Descripción / Clave Jira</span>
-              <input id="incidentDesc" type="text" placeholder="Ej. SRV-1234 · detalle del incidente" required>
-            </label>
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">Guardar incidente</button>
-            </div>
-          </form>
+          <div class="table-wrap">
+            <table id="incidentSummaryTable" class="data-table">
+              <thead>
+                <tr>
+                  <th>Trainee</th>
+                  <th>Incidentes</th>
+                  <th>SOP Violation</th>
+                  <th>NO SOP Violation</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </article>
 
         <article class="card">
