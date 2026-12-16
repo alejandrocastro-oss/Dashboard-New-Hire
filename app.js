@@ -32,9 +32,9 @@ const POLL_INTERVAL_MS = 3000;
 // Configura aquí una entrada por cada pestaña diaria de métricas en Google Sheets.
 // Cambia cada gid por el GID real de la pestaña de ese día.
 const SHEET_DAILY_METRICS = [
-  { day: 14, gid: "878931927", filterByAllowedEmails: false }
-  // { day: 15, gid: "0", filterByAllowedEmails: false },
-  // { day: 16, gid: "0", filterByAllowedEmails: false }
+  { day: 14, gid: "878931927", filterByAllowedEmails: true }
+  // { day: 15, gid: "0", filterByAllowedEmails: true },
+  // { day: 16, gid: "0", filterByAllowedEmails: true }
 ];
 
 // Columnas de métricas para la matriz y puntajes
@@ -553,7 +553,7 @@ function parseCsv(text) {
   return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
-function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = false }) {
+function buildDailyMetricSheetConfig({ day, gid, filterByAllowedEmails = true }) {
   return {
     section: "metrics",
     day,
@@ -959,6 +959,11 @@ function bindForm(formId, buildItem, clearIds, msg) {
 /* =========================================================
    MÉTRICAS (MATRIZ POR CORREO Y COLUMNAS DE MÉTRICAS)
    ========================================================= */
+function isAllowedMetricRecord(m) {
+  if (m.email) return isAllowedMetrics14Email(m.email);
+  return m.traineeIdx >= 0 && m.traineeIdx <= 15;
+}
+
 function renderMetricsMatrix(items) {
   const headEl = $("metricsMatrixHead");
   const bodyEl = $("metricsMatrixBody");
@@ -970,7 +975,7 @@ function renderMetricsMatrix(items) {
   </tr>`;
 
   if (!items.length) {
-    bodyEl.innerHTML = `<tr><td colspan="${METRIC_MATRIX_COLUMNS.length + 1}" class="empty-state">No hay métricas para mostrar con este filtro.</td></tr>`;
+    bodyEl.innerHTML = `<tr><td colspan="${METRIC_MATRIX_COLUMNS.length + 1}" class="empty-state">No hay métricas para los correos permitidos con este filtro.</td></tr>`;
     return;
   }
 
@@ -994,7 +999,7 @@ function renderMetricsMatrix(items) {
 }
 
 function renderMetrics() {
-  const list = suiteState.metrics;
+  const list = suiteState.metrics.filter(isAllowedMetricRecord);
   const catFilter = $("metricCategoryFilter")?.value || "ALL";
   const dayFilter = $("metricDayFilter")?.value || "ALL";
 
@@ -1216,7 +1221,7 @@ function renderSummary() {
       hrs += effectiveHours(d, idx);
     }
     const attPct = p + a ? Math.round((p / (p + a)) * 100) : null;
-    const mAvg = avg(suiteState.metrics.filter(x => x.traineeIdx === idx).map(x => x.score));
+    const mAvg = avg(suiteState.metrics.filter(x => x.traineeIdx === idx && isAllowedMetricRecord(x)).map(x => x.score));
     const aAvg = avg(suiteState.audits.filter(x => x.traineeIdx === idx).map(x => x.score));
     const qAvg = avg(suiteState.quizzes.filter(x => x.traineeIdx === idx).map(x => x.score));
     const incCount = suiteState.incidents.filter(x => x.traineeIdx === idx).length;
