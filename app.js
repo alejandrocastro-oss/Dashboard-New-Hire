@@ -39,7 +39,7 @@ const SHEET_DAILY_METRICS = [
 // Goals de métricas:
 // - reposition_ap: goal 65% (>= 65 verde, 60..64.9 amarillo, < 60 rojo)
 // - reposition_dts: goal 1.4 (>= 1.4 verde, 1.2..1.39 amarillo, < 1.2 rojo)
-// - first_movement: goal > 30 seg (> 30 verde, 20..30 amarillo, < 20 rojo)
+// - first_movement: goal < 30 seg (< 30 verde, 30..40 amarillo, > 40 rojo)
 // - Las demás columnas se mantienen neutras.
 const METRIC_MATRIX_COLUMNS = [
   {
@@ -79,7 +79,7 @@ const METRIC_MATRIX_COLUMNS = [
     fallbackCols: ["time to 1st movement"],
     isPercent: false,
     isScoreMetric: false,
-    goalRule: { type: "first_movement_gt", goal: 30, nearMin: 20 }
+    goalRule: { type: "first_movement_lt", goal: 30, nearMax: 40 }
   },
   {
     key: "deliveries",
@@ -233,9 +233,9 @@ function getGoalTone(displayVal, col) {
     return "bad";
   }
 
-  if (rule.type === "first_movement_gt") {
-    if (num > rule.goal) return "good";
-    if (num >= rule.nearMin) return "near";
+  if (rule.type === "first_movement_lt") {
+    if (num < rule.goal) return "good";
+    if (num <= rule.nearMax) return "near";
     return "bad";
   }
 
