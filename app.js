@@ -319,7 +319,6 @@ function toneInlineStyle(tone) {
 function parseScore(raw, max = 100) {
   const s = String(raw ?? "").trim().replace(",", ".");
   if (!s) return null;
-  // Soporta formatos como "90 / 100" o "90"
   const fracMatch = s.match(/^\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/);
   if (fracMatch) {
     const num = Number(fracMatch[1]);
@@ -1474,6 +1473,33 @@ function evaluateQuizItem(x) {
   return { approved, isRemotics, passedScore, statusLabel, email };
 }
 
+function renderQuizHighLowChart(evaluations) {
+  const chartEl = $("quizHighLowChart");
+  const badgeEl = $("quizHighLowBadge");
+  if (!chartEl) return;
+
+  const total = evaluations.length;
+  if (!total) {
+    if (badgeEl) badgeEl.textContent = "0% / 0%";
+    chartEl.innerHTML = `<div class="empty-state">Sin datos de quizzes para comparar puntajes.</div>`;
+    return;
+  }
+
+  const highCount = evaluations.filter(e => e.ev.approved).length;
+  const lowCount = total - highCount;
+  const highPct = Number(((highCount / total) * 100).toFixed(1));
+  const lowPct = Number((100 - highPct).toFixed(1));
+
+  if (badgeEl) {
+    badgeEl.textContent = `${highPct}% altos · ${lowPct}% bajos`;
+  }
+
+  chartEl.innerHTML = [
+    barRow("Puntajes altos (≥90 y @remotics.io)", `${highPct}% (${highCount}/${total})`, highPct, "good"),
+    barRow("Puntajes bajos / Repetir (<90 o externo)", `${lowPct}% (${lowCount}/${total})`, lowPct, "bad")
+  ].join("");
+}
+
 function renderQuizzes() {
   const list = suiteState.quizzes;
   const scores = list.map(x => x.score);
@@ -1488,12 +1514,19 @@ function renderQuizzes() {
     : "Sin evaluaciones";
   if ($("kpiQuizCount")) $("kpiQuizCount").textContent = list.length;
 
+  renderQuizHighLowChart(evaluations);
+
   const byT = TRAINEES.map((name, idx) => {
     const tItems = evaluations.filter(e => e.item.traineeIdx === idx);
     const tAvg = avg(tItems.map(e => e.item.score));
     const needsRetake = tItems.some(e => !e.ev.approved);
     return { name, avg: tAvg, needsRetake };
-  }).filter(x => x.avg != null).sort((a, b) => b.avg - a.avg);
+  })
+    .filter(x => x.avg != null)
+    .sort((a, b) => {
+      if (a.needsRetake !== b.needsRetake) return a.needsRetake ? 1 : -1;
+      return b.avg - a.avg;
+    });
 
   if ($("kpiQuizBest")) {
     $("kpiQuizBest").textContent = byT[0] ? `${byT[0].name.replace(/^\d+\.\s*/, "").split(" ")[0]} (${byT[0].avg})` : "—";
@@ -1586,23 +1619,6 @@ bindForm("auditForm", () => {
   }];
 }, ["auditScore", "auditNote"], "Auditoría registrada");
 
-bindForm("quizForm", () => {
-  const traineeIdx = Number($("quizTrainee")?.value ?? 0);
-  const topic = ($("quizTopic")?.value || "").trim();
-  const score = parseScore($("quizScore")?.value, 100);
-  if (!topic || score === null) return null;
-  const mappedEmail = Object.entries(EMAIL_TO_TRAINEE_IDX).find(([, idx]) => idx === traineeIdx)?.[0] || "";
-  return ["quizzes", {
-    traineeIdx,
-    email: mappedEmail,
-    resolvedEmail: mappedEmail,
-    isRemoticsEmail: mappedEmail.endsWith("@remotics.io"),
-    day: Number($("quizDay")?.value ?? defaultDay()),
-    topic,
-    score
-  }];
-}, ["quizTopic", "quizScore"], "Quiz registrado");
-
 /* =========================================================
    RESUMEN GENERAL
    ========================================================= */
@@ -1673,11 +1689,11 @@ function populateSelects() {
   }
   const opts = TRAINEES.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
   const dayOpts = ACTIVE_DAYS.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("");
-  ["auditTrainee", "quizTrainee"].forEach(id => {
+  ["auditTrainee"].forEach(id => {
     const el = $(id);
     if (el) el.innerHTML = opts;
   });
-  ["auditDay", "quizDay"].forEach(id => {
+  ["auditDay"].forEach(id => {
     const el = $(id);
     if (el) { el.innerHTML = dayOpts; el.value = String(activeDay); }
   });
@@ -1688,7 +1704,7 @@ function populateSelects() {
 
 $("daySelect")?.addEventListener("change", e => {
   activeDay = Number(e.target.value);
-  ["auditDay", "quizDay"].forEach(id => {
+  ["auditDay"].forEach(id => {
     const el = $(id);
     if (el) el.value = String(activeDay);
   });
