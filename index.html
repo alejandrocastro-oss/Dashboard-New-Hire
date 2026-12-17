@@ -465,35 +465,12 @@
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>Registrar quiz</h2>
-              <p class="card-sub">Aprobación mínima: 90 · Requiere correo @remotics.io (se repite si saca &lt;90 o usa correo externo)</p>
+              <h2>Puntajes más altos vs. más bajos</h2>
+              <p class="card-sub">Porcentaje de aprobados (≥90 y @remotics.io) vs. puntajes bajos / repetir</p>
             </div>
+            <span id="quizHighLowBadge" class="badge">0% / 0%</span>
           </div>
-          <form id="quizForm" class="stack-form">
-            <div class="form-row">
-              <label class="field">
-                <span>New hire</span>
-                <select id="quizTrainee"></select>
-              </label>
-              <label class="field">
-                <span>Día</span>
-                <select id="quizDay"></select>
-              </label>
-            </div>
-            <div class="form-row">
-              <label class="field">
-                <span>Tema / Evaluación</span>
-                <input id="quizTopic" type="text" placeholder="Ej. Quiz 1" required>
-              </label>
-              <label class="field">
-                <span>Calificación (0–100)</span>
-                <input id="quizScore" type="number" step="0.1" min="0" max="100" placeholder="Ej. 90" required>
-              </label>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">Guardar quiz</button>
-            </div>
-          </form>
+          <div id="quizHighLowChart" class="bars-list"></div>
         </article>
 
         <article class="card">
@@ -514,7 +491,7 @@
         <div class="card-head">
           <div>
             <h2>Promedio por new hire</h2>
-            <p class="card-sub">Calificación promedio en quizzes · <90 o correo no @remotics.io marca repetir</p>
+            <p class="card-sub">Promedio New Hire</p>
           </div>
         </div>
         <div id="quizBarsContainer" class="bars-list"></div>
