@@ -37,13 +37,11 @@ const SHEET_DAILY_METRICS = [
   { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
 
-// Pestañas de Quizzes en Google Sheets:
-// Reemplaza cada `gid` con el gid real de tu hoja de cálculo si es distinto de "0".
 const SHEET_QUIZ_TABS = [
-  { key: "quiz_1", topic: "Quiz 1", gid: "0", sheetId: SHEET_ID },
-  { key: "retake_quiz_1", topic: "RETAKE Quiz 1", gid: "0", sheetId: SHEET_ID },
-  { key: "quiz_2", topic: "Quiz 2", gid: "0", sheetId: SHEET_ID },
-  { key: "retake_quiz_2", topic: "RETAKE Quiz 2", gid: "0", sheetId: SHEET_ID }
+  { key: "quiz_1", topic: "Quiz 1", gid: "1256297907", sheetId: SHEET_ID },
+  { key: "retake_quiz_1", topic: "RETAKE Quiz 1", gid: "1195573859", sheetId: SHEET_ID },
+  { key: "quiz_2", topic: "Quiz 2", gid: "1518555576", sheetId: SHEET_ID },
+  { key: "retake_quiz_2", topic: "RETAKE Quiz 2", gid: "1925297098", sheetId: SHEET_ID }
 ];
 
 // Alias de correos no @remotics.io -> correo @remotics.io del trainee
