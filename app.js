@@ -1622,6 +1622,13 @@ bindForm("auditForm", () => {
 /* =========================================================
    RESUMEN GENERAL Y ÁREAS DE MEJORA
    ========================================================= */
+const STATUS_RANK = {
+  "Óptimo": 0,
+  "Seguimiento": 1,
+  "Área de oportunidad": 2,
+  "Sin datos": 3
+};
+
 function buildImprovementAreaForTrainee({ attPct, p, a, mAvg, aAvg, qAvg, incCount, sopYesCount, hasRetake }) {
   const issues = [];
 
@@ -1740,7 +1747,11 @@ function renderSummary() {
     incidents: r => r.incCount
   };
   const getter = keyMap[sortBy] || keyMap.index;
-  rows.sort((x, y) => getter(y) - getter(x) || x.name.localeCompare(y.name));
+  rows.sort((x, y) => {
+    const rankDiff = (STATUS_RANK[x.risk[0]] ?? 99) - (STATUS_RANK[y.risk[0]] ?? 99);
+    if (rankDiff !== 0) return rankDiff;
+    return getter(y) - getter(x) || x.name.localeCompare(y.name);
+  });
 
   const indices = rows.map(r => r.index).filter(v => v != null);
   const attPcts = rows.map(r => r.attPct).filter(v => v != null);
