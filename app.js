@@ -534,6 +534,7 @@ async function pullCloud() {
   if (suiteRows.length > 0 || Object.keys(dirty.suite).length > 0) {
     suiteState = nextSuite;
   }
+  normalizeCompletedShiftHours();
   persistLocal();
 }
 
@@ -841,7 +842,8 @@ async function syncSheets(silent = false) {
 
           const nextStatus = item.status !== "pending" ? item.status : prevStatus;
           const nextTime = item.time || prevTime;
-          const nextHours = item.hours != null ? item.hours : prevHours;
+          const rawNextHours = item.hours != null ? item.hours : prevHours;
+          const nextHours = rawNextHours === 8 ? MAX_HOURS : rawNextHours;
 
           if (nextStatus !== prevStatus || nextTime !== prevTime || nextHours !== prevHours) {
             applyAttendanceRecord(item.day, item.idx, nextStatus, nextTime, nextHours, false);
@@ -869,6 +871,10 @@ async function syncSheets(silent = false) {
         }
       }
     });
+
+    if (normalizeCompletedShiftHours()) {
+      stateChanged = true;
+    }
 
     if (stateChanged) {
       renderAll();
@@ -1603,31 +1609,50 @@ $("exportCsvBtn")?.addEventListener("click", () => {
 });
 
 /* =========================================================
-   CARGA INICIAL DE HORAS Y FALTAS (DIC 7 – DIC 15)
+   CARGA INICIAL Y ACTUALIZACIÓN DE HORAS COMPLETADAS (8.5h)
    ========================================================= */
+function normalizeCompletedShiftHours() {
+  let updated = false;
+  for (const [dStr, hrsMap] of Object.entries(state.hours || {})) {
+    const day = Number(dStr);
+    for (const [idxStr, h] of Object.entries(hrsMap || {})) {
+      const idx = Number(idxStr);
+      if (Number(h) === 8) {
+        state.hours[day][idx] = MAX_HOURS;
+        markDirty("attendance", `${day}_${idx}`);
+        updated = true;
+      }
+    }
+  }
+  return updated;
+}
+
 function seedInitialAttendanceFromImages() {
   const hasAnyAtt = Object.keys(state.attendance || {}).length > 0;
   const hasAnyHrs = Object.keys(state.hours || {}).length > 0;
-  if (hasAnyAtt || hasAnyHrs) return;
+  if (hasAnyAtt || hasAnyHrs) {
+    if (normalizeCompletedShiftHours()) persistLocal();
+    return;
+  }
 
   const entries = [
     // dic 7
-    [7, 0, "present", "14:00:00", 8.0], [7, 1, "present", "14:00:00", 8.0], [7, 2, "present", "14:00:00", 8.0],
-    [7, 3, "present", "14:00:00", 8.0], [7, 4, "present", "14:00:00", 8.0], [7, 5, "present", "14:00:00", 8.0],
-    [7, 6, "present", "14:00:00", 8.0], [7, 7, "present", "14:00:00", 8.0], [7, 8, "present", "14:00:00", 8.0],
-    [7, 9, "present", "14:00:00", 8.0], [7, 10, "present", "14:00:00", 8.0], [7, 11, "present", "14:00:00", 8.0],
-    [7, 12, "present", "14:00:00", 8.0], [7, 13, "present", "14:00:00", 8.0], [7, 14, "present", "14:00:00", 8.0],
-    [7, 15, "present", "14:00:00", 8.0], [7, 16, "present", "14:00:00", 8.0], [7, 17, "present", "14:00:00", 8.0],
-    [7, 18, "present", "14:00:00", 8.0],
+    [7, 0, "present", "14:00:00", 8.5], [7, 1, "present", "14:00:00", 8.5], [7, 2, "present", "14:00:00", 8.5],
+    [7, 3, "present", "14:00:00", 8.5], [7, 4, "present", "14:00:00", 8.5], [7, 5, "present", "14:00:00", 8.5],
+    [7, 6, "present", "14:00:00", 8.5], [7, 7, "present", "14:00:00", 8.5], [7, 8, "present", "14:00:00", 8.5],
+    [7, 9, "present", "14:00:00", 8.5], [7, 10, "present", "14:00:00", 8.5], [7, 11, "present", "14:00:00", 8.5],
+    [7, 12, "present", "14:00:00", 8.5], [7, 13, "present", "14:00:00", 8.5], [7, 14, "present", "14:00:00", 8.5],
+    [7, 15, "present", "14:00:00", 8.5], [7, 16, "present", "14:00:00", 8.5], [7, 17, "present", "14:00:00", 8.5],
+    [7, 18, "present", "14:00:00", 8.5],
 
     // dic 8
-    [8, 0, "present", "13:54:01", 8.0], [8, 1, "absent", null, 0], [8, 2, "present", "13:54:03", 8.0],
-    [8, 3, "present", "14:19:08", 8.0], [8, 4, "present", "14:04:10", 8.0], [8, 5, "present", "14:04:24", 8.0],
-    [8, 6, "present", "14:04:04", 8.0], [8, 7, "present", "14:04:59", 8.0], [8, 8, "present", "14:28:07", 8.0],
-    [8, 9, "present", "14:50:43", 7.7], [8, 10, "absent", null, 0], [8, 11, "present", "14:05:08", 8.0],
-    [8, 12, "present", "14:04:16", 8.0], [8, 13, "present", "14:04:33", 8.0], [8, 14, "present", "14:32:59", 8.0],
-    [8, 15, "present", "14:03:46", 8.0], [8, 16, "present", "14:37:01", 7.9], [8, 17, "present", "14:32:53", 8.0],
-    [8, 18, "present", "14:03:40", 8.0], [8, 19, "absent", null, 0],
+    [8, 0, "present", "13:54:01", 8.5], [8, 1, "absent", null, 0], [8, 2, "present", "13:54:03", 8.5],
+    [8, 3, "present", "14:19:08", 8.5], [8, 4, "present", "14:04:10", 8.5], [8, 5, "present", "14:04:24", 8.5],
+    [8, 6, "present", "14:04:04", 8.5], [8, 7, "present", "14:04:59", 8.5], [8, 8, "present", "14:28:07", 8.5],
+    [8, 9, "present", "14:50:43", 7.7], [8, 10, "absent", null, 0], [8, 11, "present", "14:05:08", 8.5],
+    [8, 12, "present", "14:04:16", 8.5], [8, 13, "present", "14:04:33", 8.5], [8, 14, "present", "14:32:59", 8.5],
+    [8, 15, "present", "14:03:46", 8.5], [8, 16, "present", "14:37:01", 7.9], [8, 17, "present", "14:32:53", 8.5],
+    [8, 18, "present", "14:03:40", 8.5], [8, 19, "absent", null, 0],
 
     // dic 9
     [9, 0, "present", "17:12:16", 5.3], [9, 1, "present", "17:12:19", 5.3], [9, 2, "present", "17:12:25", 5.3],
@@ -1648,28 +1673,28 @@ function seedInitialAttendanceFromImages() {
     [10, 18, "present", "15:16:45", 7.2], [10, 19, "absent", null, 0],
 
     // dic 11
-    [11, 0, "present", "15:01:02", 7.5], [11, 1, "present", "14:10:25", 8.0], [11, 2, "present", "14:10:28", 8.0],
-    [11, 3, "present", "14:10:33", 8.0], [11, 4, "present", "14:10:37", 8.0], [11, 5, "present", "14:38:14", 7.9],
-    [11, 6, "present", "14:10:46", 8.0], [11, 7, "present", "14:10:50", 8.0], [11, 8, "present", "14:10:54", 8.0],
-    [11, 10, "present", "14:11:02", 8.0], [11, 11, "present", "14:11:06", 8.0], [11, 12, "present", "14:11:10", 8.0],
-    [11, 13, "present", "14:18:29", 8.0], [11, 14, "present", "14:37:39", 7.9], [11, 15, "absent", null, 0],
-    [11, 16, "present", "14:11:26", 8.0], [11, 17, "present", "14:11:29", 8.0], [11, 18, "absent", null, 0],
+    [11, 0, "present", "15:01:02", 7.5], [11, 1, "present", "14:10:25", 8.5], [11, 2, "present", "14:10:28", 8.5],
+    [11, 3, "present", "14:10:33", 8.5], [11, 4, "present", "14:10:37", 8.5], [11, 5, "present", "14:38:14", 7.9],
+    [11, 6, "present", "14:10:46", 8.5], [11, 7, "present", "14:10:50", 8.5], [11, 8, "present", "14:10:54", 8.5],
+    [11, 10, "present", "14:11:02", 8.5], [11, 11, "present", "14:11:06", 8.5], [11, 12, "present", "14:11:10", 8.5],
+    [11, 13, "present", "14:18:29", 8.5], [11, 14, "present", "14:37:39", 7.9], [11, 15, "absent", null, 0],
+    [11, 16, "present", "14:11:26", 8.5], [11, 17, "present", "14:11:29", 8.5], [11, 18, "absent", null, 0],
     [11, 19, "absent", null, 0],
 
     // dic 14
-    [14, 0, "present", "14:10:02", 8.0], [14, 1, "present", "17:00:00", 5.5], [14, 2, "present", "14:10:10", 8.0],
-    [14, 4, "present", "14:10:20", 8.0], [14, 5, "present", "14:10:24", 8.0], [14, 6, "present", "14:10:29", 8.0],
-    [14, 7, "present", "14:10:33", 8.0], [14, 8, "present", "14:10:36", 8.0], [14, 11, "present", "14:10:48", 8.0],
-    [14, 12, "present", "14:10:51", 8.0], [14, 13, "present", "14:10:54", 8.0], [14, 14, "present", "14:49:58", 7.7],
-    [14, 15, "present", "14:41:14", 7.8], [14, 16, "present", "14:11:06", 8.0], [14, 17, "present", "14:23:45", 8.0],
+    [14, 0, "present", "14:10:02", 8.5], [14, 1, "present", "17:00:00", 5.5], [14, 2, "present", "14:10:10", 8.5],
+    [14, 4, "present", "14:10:20", 8.5], [14, 5, "present", "14:10:24", 8.5], [14, 6, "present", "14:10:29", 8.5],
+    [14, 7, "present", "14:10:33", 8.5], [14, 8, "present", "14:10:36", 8.5], [14, 11, "present", "14:10:48", 8.5],
+    [14, 12, "present", "14:10:51", 8.5], [14, 13, "present", "14:10:54", 8.5], [14, 14, "present", "14:49:58", 7.7],
+    [14, 15, "present", "14:41:14", 7.8], [14, 16, "present", "14:11:06", 8.5], [14, 17, "present", "14:23:45", 8.5],
     [14, 18, "present", "14:41:12", 7.8], [14, 19, "absent", null, 0],
 
     // dic 15
-    [15, 0, "present", "14:03:16", 8.0], [15, 2, "present", "14:03:26", 8.0], [15, 3, "present", "14:22:59", 8.0],
-    [15, 4, "present", "14:03:42", 8.0], [15, 5, "present", "14:03:46", 8.0], [15, 6, "present", "14:03:48", 8.0],
-    [15, 7, "present", "14:11:27", 8.0], [15, 8, "present", "14:10:48", 8.0], [15, 11, "present", "14:04:05", 8.0],
-    [15, 12, "present", "14:04:09", 8.0], [15, 13, "present", "14:10:45", 8.0], [15, 15, "present", "14:04:22", 8.0],
-    [15, 16, "present", "14:04:25", 8.0], [15, 17, "present", "14:26:47", 8.0], [15, 18, "present", "14:04:32", 8.0],
+    [15, 0, "present", "14:03:16", 8.5], [15, 2, "present", "14:03:26", 8.5], [15, 3, "present", "14:22:59", 8.5],
+    [15, 4, "present", "14:03:42", 8.5], [15, 5, "present", "14:03:46", 8.5], [15, 6, "present", "14:03:48", 8.5],
+    [15, 7, "present", "14:11:27", 8.5], [15, 8, "present", "14:10:48", 8.5], [15, 11, "present", "14:04:05", 8.5],
+    [15, 12, "present", "14:04:09", 8.5], [15, 13, "present", "14:10:45", 8.5], [15, 15, "present", "14:04:22", 8.5],
+    [15, 16, "present", "14:04:25", 8.5], [15, 17, "present", "14:26:47", 8.5], [15, 18, "present", "14:04:32", 8.5],
     [15, 19, "absent", null, 0]
   ];
 
