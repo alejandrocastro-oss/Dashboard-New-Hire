@@ -19,9 +19,9 @@ const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
 const YEAR = new Date().getFullYear();
 const FESTIVOS_DIC = [24, 25];
 const EXCLUDE_WEEKENDS = false;
-const SHEET_DATE_DMY = true;
+const SHEET_DATE_DMY = false;
 const PASS_AUDIT = 85;
-const PASS_QUIZ = 80;
+const PASS_QUIZ = 90;
 const METRIC_GOAL_LINE = 65;
 
 const ATT_KEY = "new_hire_attendance_dec_v1";
@@ -36,6 +36,46 @@ const SHEET_DAILY_METRICS = [
   { day: 14, gid: "569010896", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
   { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
+
+// Pestañas de Quizzes en Google Sheets:
+// Reemplaza cada `gid` con el gid real de tu hoja de cálculo si es distinto de "0".
+const SHEET_QUIZ_TABS = [
+  { key: "quiz_1", topic: "Quiz 1", gid: "0", sheetId: SHEET_ID },
+  { key: "retake_quiz_1", topic: "RETAKE Quiz 1", gid: "0", sheetId: SHEET_ID },
+  { key: "quiz_2", topic: "Quiz 2", gid: "0", sheetId: SHEET_ID },
+  { key: "retake_quiz_2", topic: "RETAKE Quiz 2", gid: "0", sheetId: SHEET_ID }
+];
+
+// Alias de correos no @remotics.io -> correo @remotics.io del trainee
+const QUIZ_EMAIL_ALIASES = {
+  "lucario142857@gmail.com": "diego.leon@remotics.io",
+  "karenchapar01@gmail.com": "karen.chaparro@remotics.io",
+  "jyjaimes1@gmail.com": "jose.jaimes@remotics.io",
+  "rojasjess01@gmail.com": "jessica.rojas@remotics.io"
+};
+
+const EMAIL_TO_TRAINEE_IDX = {
+  "aaron.mendez@remotics.io": 0,
+  "antonio.flores@remotics.io": 1,
+  "david.callejas@remotics.io": 2,
+  "edgar.montoya@remotics.io": 3,
+  "edgar.alcala@remotics.io": 4,
+  "eduardo.garcia@remotics.io": 5,
+  "jarber.castillo@remotics.io": 6,
+  "jessica.rojas@remotics.io": 7,
+  "karen.chaparro@remotics.io": 8,
+  "leonardo.perez@remotics.io": 9,
+  "luis.turribiates@remotics.io": 10,
+  "nils.aguilar@remotics.io": 11,
+  "octavio.hernandez@remotics.io": 12,
+  "oskar.dimas@remotics.io": 13,
+  "said.flores@remotics.io": 14,
+  "sebastian.rocha@remotics.io": 15,
+  "diego.leon@remotics.io": 16,
+  "jose.jaimes@remotics.io": 17,
+  "america.castro@remotics.io": 18,
+  "yamil.islas@remotics.io": 19
+};
 
 // Goals de métricas:
 // - reposition_ap: goal 65% (>= 65 verde, 60..64.9 amarillo, < 60 rojo)
@@ -281,6 +321,15 @@ function toneInlineStyle(tone) {
 function parseScore(raw, max = 100) {
   const s = String(raw ?? "").trim().replace(",", ".");
   if (!s) return null;
+  // Soporta formatos como "90 / 100" o "90"
+  const fracMatch = s.match(/^\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/);
+  if (fracMatch) {
+    const num = Number(fracMatch[1]);
+    const den = Number(fracMatch[2]);
+    if (Number.isNaN(num) || Number.isNaN(den) || den <= 0 || num < 0) return null;
+    const scaled = (num / den) * max;
+    return scaled > max ? null : Number(scaled.toFixed(1));
+  }
   const m = s.match(/-?\d+(?:\.\d+)?/);
   if (!m) return null;
   const n = Number(m[0]);
@@ -573,6 +622,28 @@ const TRAINEE_TOKENS = TRAINEES.map((name, idx) => {
   return { idx, full: normText(name), parts };
 });
 
+function resolveQuizTraineeAndEmail(rawWho) {
+  const rawEmail = String(rawWho || "").trim().toLowerCase();
+  const aliasedEmail = QUIZ_EMAIL_ALIASES[rawEmail] || rawEmail;
+  const isRemoticsEmail = aliasedEmail.endsWith("@remotics.io");
+
+  let traineeIdx = EMAIL_TO_TRAINEE_IDX[aliasedEmail] ?? -1;
+  if (traineeIdx < 0) {
+    traineeIdx = findTrainee(aliasedEmail || rawWho);
+  }
+  if (traineeIdx < 0 && isRemoticsEmail) {
+    const localPart = aliasedEmail.split("@")[0].replace(/\./g, " ");
+    traineeIdx = findTrainee(localPart);
+  }
+
+  return {
+    traineeIdx,
+    email: rawEmail || aliasedEmail,
+    resolvedEmail: aliasedEmail,
+    isRemoticsEmail
+  };
+}
+
 function findTrainee(raw) {
   const s = normText(raw);
   if (!s) return -1;
@@ -729,6 +800,33 @@ function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, fil
   };
 }
 
+function buildQuizSheetConfig({ key, topic, gid, sheetId = SHEET_ID }) {
+  return {
+    section: "quizzes",
+    quizKey: key,
+    sheetId: String(sheetId || SHEET_ID),
+    gid: String(gid),
+    who: r => r.trainee || r.correo || r.email || r.nombre || r.alumno || "",
+    map: (r, i) => {
+      const rawWho = String(r.trainee || r.correo || r.email || r.nombre || r.alumno || "").trim();
+      const score = parseScore(r.score ?? r.calificacion ?? r.puntaje ?? r.nota, 100);
+      if (!rawWho || score === null) return null;
+
+      const resolved = resolveQuizTraineeAndEmail(rawWho);
+      return {
+        id: `gs_qui_${key}_${i}`,
+        traineeIdx: resolved.traineeIdx,
+        email: resolved.email,
+        resolvedEmail: resolved.resolvedEmail,
+        isRemoticsEmail: resolved.isRemoticsEmail,
+        day: parseDay(r.date ?? r.dia ?? r.fecha),
+        topic: String(r.tema || r.quiz || topic || "Quiz").trim(),
+        score
+      };
+    }
+  };
+}
+
 const SHEETS = {
   attendance: {
     section: "attendance",
@@ -752,6 +850,9 @@ const SHEETS = {
   },
   ...Object.fromEntries(
     SHEET_DAILY_METRICS.map(cfg => [`metrics_${cfg.day}`, buildDailyMetricSheetConfig(cfg)])
+  ),
+  ...Object.fromEntries(
+    SHEET_QUIZ_TABS.map(cfg => [`quizzes_${cfg.key}`, buildQuizSheetConfig(cfg)])
   ),
   incidents: {
     section: "incidents",
@@ -788,20 +889,6 @@ const SHEETS = {
       return {
         id: `gs_aud_${i}`, traineeIdx: t, day: parseDay(r.dia || r.fecha),
         process: r.proceso || r.area || r.auditoria || "Auditoría", score, note: r.observaciones || r.nota || ""
-      };
-    }
-  },
-  quizzes: {
-    section: "quizzes",
-    sheetId: SHEET_ID,
-    gid: "0",
-    who: r => r.trainee || r.nombre || r.alumno || "",
-    map: (r, i, t) => {
-      const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
-      if (t < 0 || score === null) return null;
-      return {
-        id: `gs_qui_${i}`, traineeIdx: t, day: parseDay(r.dia || r.fecha),
-        topic: r.tema || r.quiz || r.evaluacion || "Quiz", score
       };
     }
   }
@@ -853,7 +940,9 @@ async function syncSheets(silent = false) {
         }
       } else {
         const sec = cfg.section;
-        const prefix = sec === "metrics" && cfg.day != null ? `gs_met_${cfg.day}_` : null;
+        const prefix = sec === "metrics" && cfg.day != null
+          ? `gs_met_${cfg.day}_`
+          : (sec === "quizzes" && cfg.quizKey ? `gs_qui_${cfg.quizKey}_` : null);
         const removedItems = suiteState[sec].filter(x => {
           const idStr = String(x.id);
           if (!idStr.startsWith("gs_")) return false;
@@ -1368,6 +1457,86 @@ $("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
 /* =========================================================
    AUDITORÍAS Y QUIZZES
    ========================================================= */
+function evaluateQuizItem(x) {
+  const email = String(x.email || "").trim().toLowerCase();
+  const hasEmail = email.length > 0;
+  const isRemotics = x.isRemoticsEmail !== undefined
+    ? Boolean(x.isRemoticsEmail)
+    : (!hasEmail || email.endsWith("@remotics.io"));
+  const passedScore = Number(x.score) >= PASS_QUIZ;
+  const approved = passedScore && isRemotics;
+
+  let statusLabel = "Aprobado";
+  if (!approved) {
+    if (!isRemotics && !passedScore) statusLabel = "Repetir (<90 · No @remotics.io)";
+    else if (!isRemotics) statusLabel = "Repetir (Correo no @remotics.io)";
+    else statusLabel = "Repetir (<90)";
+  }
+
+  return { approved, isRemotics, passedScore, statusLabel, email };
+}
+
+function renderQuizzes() {
+  const list = suiteState.quizzes;
+  const scores = list.map(x => x.score);
+  const evaluations = list.map(x => ({ item: x, ev: evaluateQuizItem(x) }));
+  const passed = evaluations.filter(e => e.ev.approved).length;
+  const rate = list.length ? Math.round((passed / list.length) * 100) : null;
+
+  if ($("kpiQuizAvg")) $("kpiQuizAvg").textContent = fmtScore(avg(scores));
+  if ($("kpiQuizRate")) $("kpiQuizRate").textContent = rate == null ? "—" : `${rate}%`;
+  if ($("kpiQuizRateSub")) $("kpiQuizRateSub").textContent = list.length
+    ? `${passed} de ${list.length} aprobados (≥${PASS_QUIZ} y @remotics.io)`
+    : "Sin evaluaciones";
+  if ($("kpiQuizCount")) $("kpiQuizCount").textContent = list.length;
+
+  const byT = TRAINEES.map((name, idx) => {
+    const tItems = evaluations.filter(e => e.item.traineeIdx === idx);
+    const tAvg = avg(tItems.map(e => e.item.score));
+    const needsRetake = tItems.some(e => !e.ev.approved);
+    return { name, avg: tAvg, needsRetake };
+  }).filter(x => x.avg != null).sort((a, b) => b.avg - a.avg);
+
+  if ($("kpiQuizBest")) {
+    $("kpiQuizBest").textContent = byT[0] ? `${byT[0].name.replace(/^\d+\.\s*/, "").split(" ")[0]} (${byT[0].avg})` : "—";
+  }
+
+  if ($("quizBarsContainer")) {
+    $("quizBarsContainer").innerHTML = byT.length
+      ? byT.map(x => {
+          const ok = x.avg >= PASS_QUIZ && !x.needsRetake;
+          const label = x.needsRetake ? `${x.avg} / 100 · Repetir` : `${x.avg} / 100`;
+          return barRow(x.name, label, x.avg, ok ? "good" : "bad");
+        }).join("")
+      : `<div class="empty-state">Sin quizzes registrados aún.</div>`;
+  }
+
+  const points = [...list].sort((a, b) => a.day - b.day).map(x => ({ label: `${dayLabel(x.day)} · ${x.topic}`, value: x.score }));
+  renderTrendChart("quizTrendSvg", "quizTrendEmpty", points, PASS_QUIZ);
+
+  if ($("quizzesCount")) {
+    $("quizzesCount").textContent = `${list.length} ${list.length === 1 ? "registro" : "registros"}`;
+  }
+
+  fillTable("#quizzesTable", 6, [...evaluations].reverse().map(({ item: x, ev }) => {
+    const traineeLabel = x.traineeIdx >= 0 && TRAINEES[x.traineeIdx]
+      ? TRAINEES[x.traineeIdx]
+      : (ev.email || "Correo no identificado");
+    const topicCol = ev.email && !ev.isRemotics
+      ? `${x.topic} · ${ev.email}`
+      : x.topic;
+
+    return `<tr>
+      <td>${dayLabel(x.day)}</td>
+      <td>${esc(traineeLabel)}</td>
+      <td>${esc(topicCol)}</td>
+      <td><strong>${x.score}</strong></td>
+      <td><span class="status-pill ${ev.approved ? "pill-good" : "pill-high"}">${esc(ev.statusLabel)}</span></td>
+      <td>${delBtn("quizzes", x, "quiz")}</td>
+    </tr>`;
+  }), "Aún no hay quizzes registrados.");
+}
+
 function renderEvalSection({ list, passMark, prefix, barsId, trendId, emptyId, countId, tableId, getCol2, noun }) {
   const scores = list.map(x => x.score);
   const passed = list.filter(x => x.score >= passMark).length;
@@ -1407,12 +1576,6 @@ const renderAudits = () => renderEvalSection({
   countId: "auditsCount", tableId: "#auditsTable", getCol2: x => x.process, noun: "auditorías"
 });
 
-const renderQuizzes = () => renderEvalSection({
-  list: suiteState.quizzes, passMark: PASS_QUIZ, prefix: "kpiQuiz",
-  barsId: "quizBarsContainer", trendId: "quizTrendSvg", emptyId: "quizTrendEmpty",
-  countId: "quizzesCount", tableId: "#quizzesTable", getCol2: x => x.topic, noun: "quizzes"
-});
-
 bindForm("auditForm", () => {
   const score = parseScore($("auditScore")?.value, 100);
   if (score === null) return null;
@@ -1426,10 +1589,16 @@ bindForm("auditForm", () => {
 }, ["auditScore", "auditNote"], "Auditoría registrada");
 
 bindForm("quizForm", () => {
-  const topic = ($("quizTopic")?.value || "").trim(), score = parseScore($("quizScore")?.value, 100);
+  const traineeIdx = Number($("quizTrainee")?.value ?? 0);
+  const topic = ($("quizTopic")?.value || "").trim();
+  const score = parseScore($("quizScore")?.value, 100);
   if (!topic || score === null) return null;
+  const mappedEmail = Object.entries(EMAIL_TO_TRAINEE_IDX).find(([, idx]) => idx === traineeIdx)?.[0] || "";
   return ["quizzes", {
-    traineeIdx: Number($("quizTrainee")?.value ?? 0),
+    traineeIdx,
+    email: mappedEmail,
+    resolvedEmail: mappedEmail,
+    isRemoticsEmail: mappedEmail.endsWith("@remotics.io"),
     day: Number($("quizDay")?.value ?? defaultDay()),
     topic,
     score
