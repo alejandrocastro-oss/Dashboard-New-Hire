@@ -542,7 +542,7 @@
           <span class="kpi-sub">Acumulado</span>
         </article>
         <article class="card kpi-card">
-          <span class="kpi-label">Riesgo alto</span>
+          <span class="kpi-label">Área de oportunidad</span>
           <strong id="kpiSumRisk" class="kpi-value kpi-danger">0</strong>
           <span class="kpi-sub">New hires a reforzar</span>
         </article>
@@ -552,7 +552,7 @@
         <div class="card-head">
           <div>
             <h2>Resumen integral de la cohorte</h2>
-            <p class="card-sub">Asistencia, horas, métricas, auditorías, quizzes e incidentes</p>
+            <p class="card-sub">Ordenado de mayor a menor · Asistencia, horas, métricas, auditorías, quizzes e incidentes</p>
           </div>
           <div class="card-controls">
             <select id="summarySort" aria-label="Ordenar resumen">
@@ -579,6 +579,29 @@
                 <th>Auditorías</th>
                 <th>Quizzes</th>
                 <th>Incidentes</th>
+                <th>Estatus</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-head">
+          <div>
+            <h2>Resumen de áreas de mejora por trainee</h2>
+            <p class="card-sub">Diagnóstico automático de cada new hire según asistencia, métricas, quizzes, auditorías e incidentes</p>
+          </div>
+          <span id="improvementSummaryCount" class="badge">0 trainees</span>
+        </div>
+        <div class="table-wrap">
+          <table id="improvementSummaryTable" class="data-table">
+            <thead>
+              <tr>
+                <th>New hire</th>
+                <th>Área principal de mejora</th>
+                <th>Detalle / Observación</th>
                 <th>Estatus</th>
               </tr>
             </thead>
