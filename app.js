@@ -1620,8 +1620,77 @@ bindForm("auditForm", () => {
 }, ["auditScore", "auditNote"], "Auditoría registrada");
 
 /* =========================================================
-   RESUMEN GENERAL
+   RESUMEN GENERAL Y ÁREAS DE MEJORA
    ========================================================= */
+function buildImprovementAreaForTrainee({ attPct, p, a, mAvg, aAvg, qAvg, incCount, sopYesCount, hasRetake }) {
+  const issues = [];
+
+  if (incCount > 0) {
+    issues.push({
+      severity: sopYesCount > 0 ? 100 + incCount * 10 : 75 + incCount * 8,
+      area: sopYesCount > 0 ? "Incidentes y SOP Violation" : "Reducción de incidentes",
+      detail: sopYesCount > 0
+        ? `${incCount} incidente(s) acumulado(s) (${sopYesCount} con SOP Violation)`
+        : `${incCount} incidente(s) registrado(s) en bitácora`
+    });
+  }
+
+  if (attPct != null && attPct < 90) {
+    issues.push({
+      severity: attPct < 75 ? 95 : 70,
+      area: "Asistencia y puntualidad",
+      detail: `${attPct}% de asistencia (${a} falta(s) en ${p + a} días marcados)`
+    });
+  }
+
+  if (qAvg != null && (qAvg < PASS_QUIZ || hasRetake)) {
+    issues.push({
+      severity: qAvg < 85 ? 88 : 68,
+      area: "Quizzes y retakes",
+      detail: hasRetake
+        ? `Promedio ${qAvg} / 100 · Tiene quiz a repetir (<${PASS_QUIZ} o correo externo)`
+        : `Promedio ${qAvg} / 100 (meta ≥${PASS_QUIZ})`
+    });
+  }
+
+  if (mAvg != null && mAvg < 80) {
+    issues.push({
+      severity: mAvg < 65 ? 92 : 66,
+      area: "Métricas operativas (AP %, DTS, 1st Movement)",
+      detail: `Promedio ${mAvg} / 100 en métricas diarias`
+    });
+  }
+
+  if (aAvg != null && aAvg < PASS_AUDIT) {
+    issues.push({
+      severity: 72,
+      area: "Auditorías de proceso",
+      detail: `Promedio ${aAvg} / 100 (meta ≥${PASS_AUDIT})`
+    });
+  }
+
+  if (!issues.length) {
+    if (attPct == null && mAvg == null && qAvg == null && aAvg == null && incCount === 0) {
+      return {
+        area: "Sin datos suficientes",
+        detail: "Aún no hay registros suficientes para evaluar áreas de mejora"
+      };
+    }
+    return {
+      area: "Sin área crítica pendiente",
+      detail: "Mantiene buen desempeño en asistencia, evaluaciones y operación"
+    };
+  }
+
+  issues.sort((x, y) => y.severity - x.severity);
+  const top = issues[0];
+  const extras = issues.slice(1).map(x => x.area);
+  return {
+    area: top.area,
+    detail: extras.length ? `${top.detail} · También revisar: ${extras.join(", ")}` : top.detail
+  };
+}
+
 function renderSummary() {
   const totalDays = ACTIVE_DAYS.length;
   const rows = TRAINEES.map((name, idx) => {
@@ -1634,30 +1703,51 @@ function renderSummary() {
     const attPct = p + a ? Math.round((p / (p + a)) * 100) : null;
     const mAvg = avg(suiteState.metrics.filter(x => x.traineeIdx === idx && isAllowedMetricRecord(x)).map(x => x.score));
     const aAvg = avg(suiteState.audits.filter(x => x.traineeIdx === idx).map(x => x.score));
-    const qAvg = avg(suiteState.quizzes.filter(x => x.traineeIdx === idx).map(x => x.score));
-    const incCount = suiteState.incidents.filter(x => x.traineeIdx === idx).length;
+    const tQuizzes = suiteState.quizzes.filter(x => x.traineeIdx === idx);
+    const qAvg = avg(tQuizzes.map(x => x.score));
+    const hasRetake = tQuizzes.some(x => !evaluateQuizItem(x).approved);
+    const tIncidents = suiteState.incidents.filter(x => x.traineeIdx === idx);
+    const incCount = tIncidents.length;
+    const sopYesCount = tIncidents.filter(x => (x.sopViolation || parseSopViolation(x.severity)) === "Yes").length;
+
     const parts = [attPct, mAvg, aAvg, qAvg].filter(v => v != null);
     const index = parts.length ? Number((parts.reduce((x, y) => x + y, 0) / parts.length).toFixed(1)) : null;
 
     let risk = ["Sin datos", "pill-pending"];
     if (index != null) {
-      if (incCount >= 3 || (attPct != null && attPct < 75) || index < 70) risk = ["Riesgo alto", "pill-high"];
+      if (incCount >= 3 || (attPct != null && attPct < 75) || index < 70) risk = ["Área de oportunidad", "pill-high"];
       else if (incCount >= 1 || (attPct != null && attPct < 90) || index < 85) risk = ["Seguimiento", "pill-med"];
       else risk = ["Óptimo", "pill-good"];
     }
-    return { name, p, a, hrs: Number(hrs.toFixed(1)), attPct, mAvg, aAvg, qAvg, incCount, index, risk };
+
+    const improvement = buildImprovementAreaForTrainee({
+      attPct, p, a, mAvg, aAvg, qAvg, incCount, sopYesCount, hasRetake
+    });
+
+    return {
+      name, p, a, hrs: Number(hrs.toFixed(1)), attPct, mAvg, aAvg, qAvg, incCount, index, risk, improvement
+    };
   });
 
   const sortBy = $("summarySort")?.value || "index";
-  const keyMap = { index: r => r.index ?? -1, attendance: r => r.attPct ?? -1, hours: r => r.hrs, metrics: r => r.mAvg ?? -1, audits: r => r.aAvg ?? -1, quizzes: r => r.qAvg ?? -1, incidents: r => r.incCount };
-  rows.sort((x, y) => (keyMap[sortBy] || keyMap.index)(y) - (keyMap[sortBy] || keyMap.index)(x));
+  const keyMap = {
+    index: r => r.index ?? -1,
+    attendance: r => r.attPct ?? -1,
+    hours: r => r.hrs,
+    metrics: r => r.mAvg ?? -1,
+    audits: r => r.aAvg ?? -1,
+    quizzes: r => r.qAvg ?? -1,
+    incidents: r => r.incCount
+  };
+  const getter = keyMap[sortBy] || keyMap.index;
+  rows.sort((x, y) => getter(y) - getter(x) || x.name.localeCompare(y.name));
 
   const indices = rows.map(r => r.index).filter(v => v != null);
   const attPcts = rows.map(r => r.attPct).filter(v => v != null);
   if ($("kpiSumIndex")) $("kpiSumIndex").textContent = fmtScore(avg(indices));
   if ($("kpiSumAtt")) $("kpiSumAtt").textContent = attPcts.length ? `${avg(attPcts)}%` : "—";
   if ($("kpiSumInc")) $("kpiSumInc").textContent = suiteState.incidents.length;
-  if ($("kpiSumRisk")) $("kpiSumRisk").textContent = rows.filter(r => r.risk[0] === "Riesgo alto").length;
+  if ($("kpiSumRisk")) $("kpiSumRisk").textContent = rows.filter(r => r.risk[0] === "Área de oportunidad").length;
 
   fillTable("#summaryTable", 10, rows.map(r => `<tr>
     <td>${esc(r.name)}</td>
@@ -1671,6 +1761,22 @@ function renderSummary() {
     <td>${r.incCount}</td>
     <td><span class="status-pill ${r.risk[1]}">${esc(r.risk[0])}</span></td>
   </tr>`), "Sin datos para mostrar.");
+
+  if ($("improvementSummaryCount")) {
+    $("improvementSummaryCount").textContent = `${rows.length} trainees`;
+  }
+
+  fillTable(
+    "#improvementSummaryTable",
+    4,
+    rows.map(r => `<tr>
+      <td>${esc(r.name)}</td>
+      <td><strong>${esc(r.improvement.area)}</strong></td>
+      <td>${esc(r.improvement.detail)}</td>
+      <td><span class="status-pill ${r.risk[1]}">${esc(r.risk[0])}</span></td>
+    </tr>`),
+    "Sin áreas de mejora para mostrar."
+  );
 }
 
 $("summarySort")?.addEventListener("change", renderSummary);
