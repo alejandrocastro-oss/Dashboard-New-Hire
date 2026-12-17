@@ -129,7 +129,8 @@ const METRICS_14_EMAILS = new Set([
 const isAllowedMetrics14Email = raw =>
   METRICS_14_EMAILS.has(String(raw || "").trim().toLowerCase());
 
-const SHIFT_START = 14 * 3600 + 30 * 60;
+// Horario oficial de trainees: 14:00 (2:00 PM) a 22:30 (10:30 PM) = 8.5h
+const SHIFT_START = 14 * 3600;
 const SHIFT_END = 22 * 3600 + 30 * 60;
 const MAX_HOURS = (SHIFT_END - SHIFT_START) / 3600;
 
@@ -653,7 +654,7 @@ function setHours(day, idx, hours) {
   } else {
     state.hours[day][idx] = Number(Math.min(24, Math.max(0, hours)).toFixed(2));
     if (state.hours[day][idx] > 0 && getStatus(day, idx) === "pending") {
-      state.attendance[day][idx] = { status: "present", time: getTime(day, idx) || "14:30:00" };
+      state.attendance[day][idx] = { status: "present", time: getTime(day, idx) || "14:00:00" };
     }
   }
   if (Object.keys(state.attendance[day]).length === 0) delete state.attendance[day];
@@ -1542,7 +1543,7 @@ $("calendarBody")?.addEventListener("click", e => {
   if ($("hoursModalDay")) $("hoursModalDay").value = day;
   if ($("hoursModalIdx")) $("hoursModalIdx").value = idx;
   if ($("hoursModalTitle")) $("hoursModalTitle").textContent = `Horas · ${TRAINEES[idx]}`;
-  if ($("hoursModalSub")) $("hoursModalSub").textContent = `${dayLabel(day)} · Por defecto al asistir: ${MAX_HOURS}h (turno 14:30–22:30)`;
+  if ($("hoursModalSub")) $("hoursModalSub").textContent = `${dayLabel(day)} · Por defecto al asistir: ${MAX_HOURS}h (turno 14:00–22:30)`;
   if ($("hoursModalInput")) $("hoursModalInput").value = cur != null ? cur : "";
   hoursModal.showModal();
   $("hoursModalInput")?.focus();
