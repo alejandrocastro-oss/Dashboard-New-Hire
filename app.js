@@ -34,7 +34,8 @@ const POLL_INTERVAL_MS = 3000;
 const SHEET_DAILY_METRICS = [
   { day: 11, gid: "0", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
   { day: 14, gid: "569010896", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
-  { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
+  { day: 15, gid: "1001215983", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true },
+  { day: 16, gid: "2043429112", sheetId: METRICS_SHEET_ID, filterByAllowedEmails: true }
 ];
 
 const SHEET_QUIZ_TABS = [
