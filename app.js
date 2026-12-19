@@ -78,11 +78,6 @@ const EMAIL_TO_TRAINEE_IDX = {
   "yamil.islas@remotics.io": 19
 };
 
-// Goals de métricas:
-// - reposition_ap: goal 65% (>= 65 verde, 60..64.9 amarillo, < 60 rojo)
-// - reposition_dts: goal 1.4 (>= 1.4 verde, 1.2..1.39 amarillo, < 1.2 rojo)
-// - first_movement: goal < 30 seg (< 30 verde, 30..40 amarillo, > 40 rojo)
-// - Las demás columnas se mantienen neutras.
 const METRIC_MATRIX_COLUMNS = [
   {
     key: "reposition_ap",
@@ -382,7 +377,7 @@ function parseCreatedDateTime(raw) {
   const s = String(raw ?? "").trim();
   if (!s) return { ts: 0, day: defaultDay(), dateKey: "", label: "—" };
 
-  const dmyTime = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  const dmyTime = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
   if (dmyTime) {
     const day = Number(dmyTime[1]);
     const month = Number(dmyTime[2]);
@@ -598,10 +593,18 @@ async function pullCloud() {
   const nextSuite = emptySuite();
   for (const r of suiteRows) {
     if (!nextSuite[r.section] || dirty.suite[r.id] === "deleted") continue;
+    if (r.section === "incidents") {
+      const idStr = String(r.id);
+      if (idStr.startsWith("gs_inc_") && !idStr.startsWith("gs_inc_filtered_")) continue;
+    }
     nextSuite[r.section].push({ ...r.payload, id: r.id });
   }
   for (const sec of Object.keys(suiteState)) {
     for (const it of suiteState[sec]) {
+      if (sec === "incidents") {
+        const idStr = String(it.id);
+        if (idStr.startsWith("gs_inc_") && !idStr.startsWith("gs_inc_filtered_")) continue;
+      }
       if (dirty.suite[it.id] === "upsert" && !nextSuite[sec].some(x => x.id === it.id)) {
         nextSuite[sec].push(it);
       }
@@ -678,6 +681,8 @@ function resolveQuizTraineeAndEmail(rawWho) {
 function findTrainee(raw) {
   const s = normText(raw);
   if (!s) return -1;
+  const emailIdx = EMAIL_TO_TRAINEE_IDX[String(raw || "").trim().toLowerCase()];
+  if (emailIdx !== undefined) return emailIdx;
   const num = s.match(/^(\d{1,2})(?:\s|$)/);
   if (num) {
     const n = Number(num[1]);
@@ -766,7 +771,18 @@ function setHours(day, idx, hours) {
   syncSave();
 }
 
-function parseCsv(text) {
+function isHeaderlessIncidentsCsv(text) {
+  const firstLine = (text.split(/\r?\n/)[0] || "").trim().toLowerCase();
+  if (!firstLine) return false;
+  const hasKnownHeaders =
+    firstLine.includes("operator") ||
+    firstLine.includes("sop violation") ||
+    firstLine.includes("erp criteria") ||
+    firstLine.includes("clave");
+  return !hasKnownHeaders && (firstLine.includes("@") || /rfleet-\d+/i.test(firstLine));
+}
+
+function parseCsvRowsRaw(text) {
   const rows = [];
   let row = [], val = "", inQuotes = false;
   for (let i = 0; i < text.length; i++) {
@@ -783,9 +799,25 @@ function parseCsv(text) {
     } else val += ch;
   }
   if (val || row.length) { row.push(val); if (row.some(c => c.trim() !== "")) rows.push(row); }
-  if (!rows.length) return [];
-  const headers = rows[0].map(h => h.trim().toLowerCase());
-  return rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
+  return rows;
+}
+
+function parseCsv(text, opts = {}) {
+  const rawRows = parseCsvRowsRaw(text);
+  if (!rawRows.length) return [];
+
+  if (opts.headerlessIncidents && isHeaderlessIncidentsCsv(text)) {
+    return rawRows.map(r => ({
+      "operator id": (r[0] ?? "").trim(),
+      creada: (r[1] ?? "").trim(),
+      clave: (r[2] ?? "").trim(),
+      "erp criteria": (r[3] ?? "").trim(),
+      "sop violation": (r[4] ?? "").trim()
+    }));
+  }
+
+  const headers = rawRows[0].map(h => h.trim().toLowerCase());
+  return rawRows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
 function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, filterByAllowedEmails = true }) {
@@ -931,13 +963,13 @@ const SHEETS = {
   }
 };
 
-async function fetchSheetRows(gid, spreadsheetId = SHEET_ID) {
+async function fetchSheetRows(gid, spreadsheetId = SHEET_ID, opts = {}) {
   const targetSheetId = encodeURIComponent(spreadsheetId || SHEET_ID);
   const res = await fetch(`https://docs.google.com/spreadsheets/d/${targetSheetId}/export?format=csv&gid=${encodeURIComponent(gid)}&t=${Date.now()}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
   if (/^\s*<!doctype html|<html/i.test(text)) throw new Error("Hoja no pública o gid inválido");
-  return parseCsv(text);
+  return parseCsv(text, opts);
 }
 
 async function syncSheets(silent = false) {
@@ -947,7 +979,9 @@ async function syncSheets(silent = false) {
   try {
     const entries = Object.entries(SHEETS);
     const results = await Promise.allSettled(
-      entries.map(([, cfg]) => fetchSheetRows(cfg.gid, cfg.sheetId))
+      entries.map(([key, cfg]) =>
+        fetchSheetRows(cfg.gid, cfg.sheetId, { headerlessIncidents: key === "incidents" })
+      )
     );
     let okCount = 0, addedItems = 0, stateChanged = false;
 
@@ -980,12 +1014,21 @@ async function syncSheets(silent = false) {
         const prefix = sec === "metrics" && cfg.day != null
           ? `gs_met_${cfg.day}_`
           : (sec === "quizzes" && cfg.quizKey ? `gs_qui_${cfg.quizKey}_` : (cfg.prefix || null));
-        const removedItems = suiteState[sec].filter(x => {
-          const idStr = String(x.id);
-          if (!idStr.startsWith("gs_")) return false;
-          if (prefix) return idStr.startsWith(prefix);
-          return true;
-        });
+        const staleIncidents = sec === "incidents"
+          ? suiteState[sec].filter(x => {
+              const idStr = String(x.id);
+              return idStr.startsWith("gs_inc_") && !idStr.startsWith("gs_inc_filtered_");
+            })
+          : [];
+        const removedItems = [
+          ...staleIncidents,
+          ...suiteState[sec].filter(x => {
+            const idStr = String(x.id);
+            if (!idStr.startsWith("gs_")) return false;
+            if (prefix) return idStr.startsWith(prefix);
+            return true;
+          })
+        ];
         const kept = suiteState[sec].filter(x => !removedItems.some(r => r.id === x.id));
         const merged = [...kept, ...mapped];
         if (JSON.stringify(merged) !== JSON.stringify(suiteState[sec])) {
