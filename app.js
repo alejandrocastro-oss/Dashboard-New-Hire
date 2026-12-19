@@ -1434,6 +1434,7 @@ function getFilteredIncidents() {
   const selectedDay = $("incidentFilterDay")?.value || "ALL";
   const selectedTrainee = $("incidentFilterTrainee")?.value || "ALL";
   const selectedType = normText($("incidentFilterType")?.value || "ALL");
+  const selectedSop = $("incidentFilterSop")?.value || "ALL";
 
   return list
     .filter(i => {
@@ -1442,6 +1443,10 @@ function getFilteredIncidents() {
       if (selectedType && selectedType !== "all") {
         const blob = normText(`${i.type || ""} ${i.escalation || ""} ${i.description || ""}`);
         if (!blob.includes(selectedType)) return false;
+      }
+      if (selectedSop !== "ALL") {
+        const sop = i.sopViolation || parseSopViolation(i.severity);
+        if (sop !== selectedSop) return false;
       }
       return true;
     })
@@ -1571,6 +1576,7 @@ function renderIncidents() {
 $("incidentFilterDay")?.addEventListener("change", renderIncidents);
 $("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
 $("incidentFilterType")?.addEventListener("change", renderIncidents);
+$("incidentFilterSop")?.addEventListener("change", renderIncidents);
 
 /* =========================================================
    AUDITORÍAS Y QUIZZES
@@ -2035,8 +2041,9 @@ $("exportCsvBtn")?.addEventListener("click", () => {
     const filtered = getFilteredIncidents();
     const dayTag = ($("incidentFilterDay")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
     const typeTag = ($("incidentFilterType")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
+    const sopTag = ($("incidentFilterSop")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
     downloadCsv(
-      `incidentes_${dayTag}_${typeTag}.csv`,
+      `incidentes_${dayTag}_${typeTag}_${sopTag}.csv`,
       ["Fecha", "New hire", "ERP Criteria", "Escalation", "SOP Violation", "Ticket", "Detalle"],
       filtered.map(i => [
         i.createdLabel || dayLabel(i.day),
