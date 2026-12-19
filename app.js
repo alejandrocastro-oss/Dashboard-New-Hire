@@ -16,6 +16,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-";
 const SHEET_ID = "1J3nTbYewUffMjQ5OHSFtZtMwU5IMCIv2yTqCEFwNDGc";
 const METRICS_SHEET_ID = "1icays0K-OsxlRhEKK08hv3MXymE6Z84VTmhdnSCJcgE";
 const INCIDENTS_SHEET_GID = "1874495746";
+const AUDITS_SHEET_GID = "506546012";
 const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
 const YEAR = new Date().getFullYear();
 const FESTIVOS_DIC = [24, 25];
@@ -954,7 +955,7 @@ const SHEETS = {
   audits: {
     section: "audits",
     sheetId: SHEET_ID,
-    gid: "0",
+    gid: AUDITS_SHEET_GID,
     who: r => r.trainee || r.nombre || r.alumno || "",
     map: (r, i, t) => {
       const score = parseScore(r.calificacion ?? r.score ?? r.puntaje ?? r.nota, 100);
