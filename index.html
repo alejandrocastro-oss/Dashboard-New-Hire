@@ -297,11 +297,14 @@
         <div class="card-head">
           <div>
             <h2>Bitácora de incidentes</h2>
-            <p class="card-sub">Detalle sincronizado con Sheets y nube</p>
+            <p class="card-sub">Detalle sincronizado con Sheets y nube · Más nuevo a más viejo</p>
           </div>
           <div class="card-controls">
             <select id="incidentFilterTrainee" aria-label="Filtrar incidentes por new hire">
               <option value="ALL">Todos los new hires</option>
+            </select>
+            <select id="incidentFilterType" class="select-control" aria-label="Filtrar incidentes por tipo">
+              <option value="ALL">Todos los tipos</option>
             </select>
             <span id="incidentsLogCount" class="badge">0 incidente(s)</span>
           </div>
@@ -310,7 +313,7 @@
           <table id="incidentsTable" class="data-table">
             <thead>
               <tr>
-                <th>Día</th>
+                <th>Fecha</th>
                 <th>New hire</th>
                 <th>Tipo</th>
                 <th>SOP Violation</th>
