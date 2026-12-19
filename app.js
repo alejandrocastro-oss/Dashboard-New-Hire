@@ -377,6 +377,35 @@ function parseDay(raw) {
   return defaultDay();
 }
 
+function parseCreatedDateTime(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return { ts: 0, day: defaultDay(), label: "—" };
+
+  const dmyTime = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (dmyTime) {
+    const day = Number(dmyTime[1]);
+    const month = Number(dmyTime[2]);
+    const year = Number(dmyTime[3]);
+    const hh = Number(dmyTime[4] || 0);
+    const mm = Number(dmyTime[5] || 0);
+    const ss = Number(dmyTime[6] || 0);
+    const dt = new Date(year, month - 1, day, hh, mm, ss);
+    if (!Number.isNaN(dt.getTime())) {
+      const label = `${pad(day)}/${pad(month)} ${pad(hh)}:${pad(mm)}`;
+      return { ts: dt.getTime(), day: month === 12 ? day : parseDay(s), label };
+    }
+  }
+
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    const label = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+    return { ts: dt.getTime(), day: dt.getMonth() === 11 ? dt.getDate() : parseDay(s), label };
+  }
+
+  const fallbackDay = parseDay(s);
+  return { ts: 0, day: fallbackDay, label: dayLabel(fallbackDay) };
+}
+
 const emptyState = () => ({ attendance: {}, hours: {} });
 const emptySuite = () => ({ metrics: [], incidents: [], audits: [], quizzes: [] });
 const loadJson = (k, fb) => {
@@ -865,12 +894,16 @@ const SHEETS = {
       const detail = esc_ || (!issueKey ? r.clave : "") || (op ? `Operador ${op}` : "");
       if (!op && !issueKey && !detail) return null;
       const sopViolation = parseSopViolation(r["sop violation"] || r.sopviolation || r.sop);
+      const created = parseCreatedDateTime(r.creada);
       return {
         id: `gs_inc_${i}`,
         traineeIdx: t,
         rawOperatorLabel: op || "Sin ID",
-        day: parseDay(r.creada),
+        day: created.day,
+        createdAt: created.ts,
+        createdLabel: created.label,
         type: r["erp criteria"] || issueKey || "Jira Incident",
+        escalation: esc_,
         sopViolation,
         issueKey,
         description: detail
@@ -1429,10 +1462,36 @@ function renderIncidents() {
       : `<div class="empty-state">Sin incidentes registrados en la cohorte.</div>`;
   }
 
+  const typeSelect = $("incidentFilterType");
+  const currentTypeFilter = typeSelect?.value || "ALL";
+  if (typeSelect) {
+    const typeOptions = [...new Set(
+      list.flatMap(i => [i.type, i.escalation].map(v => String(v || "").trim()).filter(Boolean))
+    )].sort((a, b) => a.localeCompare(b));
+    typeSelect.innerHTML = `<option value="ALL">Todos los tipos</option>` +
+      typeOptions.map(t => `<option value="${esc(t)}" ${t === currentTypeFilter ? "selected" : ""}>${esc(t)}</option>`).join("");
+  }
+
+  const selectedType = normText($("incidentFilterType")?.value || "ALL");
   const f = $("incidentFilterTrainee")?.value || "ALL";
-  const filtered = list.filter(i => f === "ALL" || String(i.traineeIdx) === f);
+
+  const filtered = list
+    .filter(i => {
+      if (f !== "ALL" && String(i.traineeIdx) !== f) return false;
+      if (selectedType && selectedType !== "all") {
+        const blob = normText(`${i.type || ""} ${i.escalation || ""} ${i.description || ""}`);
+        if (!blob.includes(selectedType)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const tsDiff = (b.createdAt || 0) - (a.createdAt || 0);
+      if (tsDiff !== 0) return tsDiff;
+      return (b.day || 0) - (a.day || 0);
+    });
+
   if ($("incidentsLogCount")) $("incidentsLogCount").textContent = `${filtered.length} incidente(s)`;
-  fillTable("#incidentsTable", 5, [...filtered].reverse().map(i => {
+  fillTable("#incidentsTable", 5, filtered.map(i => {
     const name = i.traineeIdx >= 0 && TRAINEES[i.traineeIdx]
       ? TRAINEES[i.traineeIdx]
       : (i.rawOperatorLabel ? `Op. ${i.rawOperatorLabel}` : "Desconocido");
@@ -1446,12 +1505,14 @@ function renderIncidents() {
       ? String(i.description || "").replace(new RegExp(`^${key}\\s*·?\\s*`), "")
       : (i.description || "");
     const descHtml = [linkPart, detailText ? esc(detailText) : ""].filter(Boolean).join(" · ") || "—";
-    return `<tr><td>${dayLabel(i.day)}</td><td>${esc(name)}</td><td>${esc(i.type)}</td>
+    const dateText = i.createdLabel || dayLabel(i.day);
+    return `<tr><td>${esc(dateText)}</td><td>${esc(name)}</td><td>${esc(i.type)}</td>
       <td><span class="status-pill ${pill}">${esc(label)}</span></td><td>${descHtml}</td></tr>`;
   }), "No hay incidentes para mostrar.");
 }
 
 $("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
+$("incidentFilterType")?.addEventListener("change", renderIncidents);
 
 /* =========================================================
    AUDITORÍAS Y QUIZZES
