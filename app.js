@@ -823,9 +823,6 @@ function parseCsv(text, opts = {}) {
   const headers = rawRows[0].map(h => h.trim().toLowerCase());
   return rawRows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
-  const headers = rawRows[0].map(h => h.trim().toLowerCase());
-  return rawRows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
-}
 
 function buildDailyMetricSheetConfig({ day, gid, sheetId = METRICS_SHEET_ID, filterByAllowedEmails = true }) {
   return {
