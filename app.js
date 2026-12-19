@@ -347,6 +347,18 @@ function parseHours(raw) {
   return !Number.isNaN(n) && n > 0 && n <= 24 ? Number(n.toFixed(2)) : null;
 }
 
+function normalizeTimeInput(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const ss = m[3] != null ? Number(m[3]) : null;
+  if (hh < 0 || hh > 23) return null;
+  return ss != null ? `${pad(hh)}:${pad(mm)}:${pad(ss)}` : `${pad(hh)}:${pad(mm)}`;
+}
+
 function computeHoursFromArrival(timeStr) {
   if (!timeStr) return null;
   const m = String(timeStr).trim().match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?/);
@@ -766,6 +778,29 @@ function applyAttendanceRecord(day, idx, status, customTime = null, hours = null
 
 function setStatus(day, idx, status, customTime = null) {
   applyAttendanceRecord(day, idx, status, customTime, null, true);
+}
+
+function setArrivalTime(day, idx, timeStr) {
+  if (!ACTIVE_DAYS.includes(day) || idx < 0 || idx >= TRAINEES.length) return;
+  state.attendance[day] ||= {};
+  const prev = state.attendance[day][idx] || { status: "pending", time: null };
+  const nextStatus = prev.status === "pending" ? "present" : prev.status;
+
+  if (!timeStr) {
+    if (prev.status === "pending") {
+      delete state.attendance[day][idx];
+      if (Object.keys(state.attendance[day]).length === 0) delete state.attendance[day];
+    } else {
+      state.attendance[day][idx] = { status: prev.status, time: null };
+    }
+  } else {
+    state.attendance[day][idx] = { status: nextStatus, time: timeStr };
+  }
+
+  // Conservamos intactas las horas ya registradas en state.hours[day][idx]
+  markDirty("attendance", `${day}_${idx}`);
+  renderAll();
+  syncSave();
 }
 
 function setHours(day, idx, hours) {
@@ -1213,8 +1248,10 @@ function renderAttendance() {
           : st === "absent"
             ? "Falta"
             : "—";
-        const tip = `${name} · ${dayLabel(d)} · ${st}${tm ? ` (${tm})` : ""} · ${hFmt}h (clic para editar horas)`;
-        return `<td class="editable-cell ${cls}" data-day="${d}" data-idx="${idx}" title="${esc(tip)}">${cellContent}</td>`;
+        const tip = st === "present"
+          ? `${name} · ${dayLabel(d)} · Llegada: ${tm || "—"} · ${hFmt}h (clic para editar hora de llegada)`
+          : `${name} · ${dayLabel(d)} · ${st} · ${hFmt}h`;
+        return `<td class="editable-cell ${cls}" data-day="${d}" data-idx="${idx}" data-status="${st}" title="${esc(tip)}">${cellContent}</td>`;
       }).join("");
       grandTotal += rowSum;
       return `<tr><td>${esc(name)}</td>${cells}<td class="row-total-hours">${Number(rowSum.toFixed(1))}h</td></tr>`;
@@ -2042,33 +2079,49 @@ const hoursModal = $("hoursModal");
 $("calendarBody")?.addEventListener("click", e => {
   const cell = e.target.closest(".editable-cell");
   if (!cell || !hoursModal) return;
-  const day = Number(cell.dataset.day), idx = Number(cell.dataset.idx), cur = getHours(day, idx);
+  const st = cell.dataset.status || getStatus(Number(cell.dataset.day), Number(cell.dataset.idx));
+  if (st !== "present") {
+    toast("Solo puedes editar la hora de llegada en celdas de asistencia (verde)");
+    return;
+  }
+  const day = Number(cell.dataset.day), idx = Number(cell.dataset.idx), curTime = getTime(day, idx);
   if ($("hoursModalDay")) $("hoursModalDay").value = day;
   if ($("hoursModalIdx")) $("hoursModalIdx").value = idx;
-  if ($("hoursModalTitle")) $("hoursModalTitle").textContent = `Horas · ${TRAINEES[idx]}`;
-  if ($("hoursModalSub")) $("hoursModalSub").textContent = `${dayLabel(day)} · Por defecto al asistir: ${MAX_HOURS}h (turno 14:00–22:30)`;
-  if ($("hoursModalInput")) $("hoursModalInput").value = cur != null ? cur : "";
+  if ($("hoursModalTitle")) $("hoursModalTitle").textContent = `Hora de llegada · ${TRAINEES[idx]}`;
+  if ($("hoursModalSub")) $("hoursModalSub").textContent = `${dayLabel(day)} · Formato HH:MM o HH:MM:SS (no borra tus horas registradas)`;
+  const input = $("hoursModalInput");
+  if (input) {
+    input.type = "text";
+    input.step = "";
+    input.min = "";
+    input.max = "";
+    input.placeholder = "Ej. 14:15 o 14:15:00";
+    input.value = curTime || "";
+  }
   hoursModal.showModal();
-  $("hoursModalInput")?.focus();
+  input?.focus();
 });
 
 $("hoursModalForm")?.addEventListener("submit", e => {
   e.preventDefault();
   const day = Number($("hoursModalDay")?.value), idx = Number($("hoursModalIdx")?.value), raw = ($("hoursModalInput")?.value || "").trim();
-  if (raw === "") setHours(day, idx, null);
-  else {
-    const n = Number(raw.replace(",", "."));
-    if (Number.isNaN(n) || n < 0 || n > 24) return toast("Ingresa horas entre 0 y 24");
-    setHours(day, idx, n);
+  if (raw === "") {
+    setArrivalTime(day, idx, null);
+    hoursModal?.close();
+    toast("Hora de llegada limpiada (horas conservadas)");
+    return;
   }
+  const formatted = normalizeTimeInput(raw);
+  if (!formatted) return toast("Usa formato HH:MM o HH:MM:SS (ej. 14:15)");
+  setArrivalTime(day, idx, formatted);
   hoursModal?.close();
-  toast("Horas guardadas y enviadas a la nube");
+  toast("Hora de llegada guardada y enviada a la nube");
 });
 
 $("hoursModalClear")?.addEventListener("click", () => {
-  setHours(Number($("hoursModalDay")?.value), Number($("hoursModalIdx")?.value), null);
+  setArrivalTime(Number($("hoursModalDay")?.value), Number($("hoursModalIdx")?.value), null);
   hoursModal?.close();
-  toast("Se restauró el cálculo automático");
+  toast("Se limpió la hora de llegada (horas conservadas)");
 });
 
 $("hoursModalCancel")?.addEventListener("click", () => hoursModal?.close());
