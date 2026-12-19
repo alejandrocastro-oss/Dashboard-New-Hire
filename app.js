@@ -15,6 +15,7 @@ const SUPABASE_URL = "https://drrlvoitobzhxkfgfpvl.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_Uamzjw-B4rqj_nJbTjGLHA_tSoO8ma-";
 const SHEET_ID = "1J3nTbYewUffMjQ5OHSFtZtMwU5IMCIv2yTqCEFwNDGc";
 const METRICS_SHEET_ID = "1icays0K-OsxlRhEKK08hv3MXymE6Z84VTmhdnSCJcgE";
+const INCIDENTS_SHEET_GID = "1874495746";
 const JIRA_BROWSE_URL = "https://serverobotics.atlassian.net/jira/browse/";
 const YEAR = new Date().getFullYear();
 const FESTIVOS_DIC = [24, 25];
@@ -887,18 +888,19 @@ const SHEETS = {
   incidents: {
     section: "incidents",
     sheetId: SHEET_ID,
-    gid: "0",
-    who: r => r["operator id"] || r.operatorid || "",
+    gid: INCIDENTS_SHEET_GID,
+    prefix: "gs_inc_filtered_",
+    who: r => r["operator id"] || r.operatorid || r.trainee || r.nombre || "",
     map: (r, i, t) => {
-      const op = r["operator id"] || r.operatorid || "";
+      const op = r["operator id"] || r.operatorid || r.trainee || r.nombre || "";
       const esc_ = r["escalation [deprecated]"] || r.escalation || "";
       const issueKey = extractIssueKey(r.clave, esc_);
       const detail = esc_ || (!issueKey ? r.clave : "") || (op ? `Operador ${op}` : "");
       if (!op && !issueKey && !detail) return null;
       const sopViolation = parseSopViolation(r["sop violation"] || r.sopviolation || r.sop);
-      const created = parseCreatedDateTime(r.creada);
+      const created = parseCreatedDateTime(r.creada || r.fecha || r.dia);
       return {
-        id: `gs_inc_${i}`,
+        id: `gs_inc_filtered_${i}`,
         traineeIdx: t,
         rawOperatorLabel: op || "Sin ID",
         day: created.day,
@@ -977,7 +979,7 @@ async function syncSheets(silent = false) {
         const sec = cfg.section;
         const prefix = sec === "metrics" && cfg.day != null
           ? `gs_met_${cfg.day}_`
-          : (sec === "quizzes" && cfg.quizKey ? `gs_qui_${cfg.quizKey}_` : null);
+          : (sec === "quizzes" && cfg.quizKey ? `gs_qui_${cfg.quizKey}_` : (cfg.prefix || null));
         const removedItems = suiteState[sec].filter(x => {
           const idStr = String(x.id);
           if (!idStr.startsWith("gs_")) return false;
@@ -2043,7 +2045,7 @@ $("exportCsvBtn")?.addEventListener("click", () => {
     const typeTag = ($("incidentFilterType")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
     const sopTag = ($("incidentFilterSop")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
     downloadCsv(
-      `incidentes_${dayTag}_${typeTag}_${sopTag}.csv`,
+      `incidentes_filtrados_${dayTag}_${typeTag}_${sopTag}.csv`,
       ["Fecha", "New hire", "ERP Criteria", "Escalation", "SOP Violation", "Ticket", "Detalle"],
       filtered.map(i => [
         i.createdLabel || dayLabel(i.day),
