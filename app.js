@@ -379,7 +379,7 @@ function parseDay(raw) {
 
 function parseCreatedDateTime(raw) {
   const s = String(raw ?? "").trim();
-  if (!s) return { ts: 0, day: defaultDay(), label: "—" };
+  if (!s) return { ts: 0, day: defaultDay(), dateKey: "", label: "—" };
 
   const dmyTime = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (dmyTime) {
@@ -391,19 +391,21 @@ function parseCreatedDateTime(raw) {
     const ss = Number(dmyTime[6] || 0);
     const dt = new Date(year, month - 1, day, hh, mm, ss);
     if (!Number.isNaN(dt.getTime())) {
+      const dateKey = `${year}-${pad(month)}-${pad(day)}`;
       const label = `${pad(day)}/${pad(month)} ${pad(hh)}:${pad(mm)}`;
-      return { ts: dt.getTime(), day: month === 12 ? day : parseDay(s), label };
+      return { ts: dt.getTime(), day: month === 12 ? day : parseDay(s), dateKey, label };
     }
   }
 
   const dt = new Date(s);
   if (!Number.isNaN(dt.getTime())) {
+    const dateKey = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
     const label = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-    return { ts: dt.getTime(), day: dt.getMonth() === 11 ? dt.getDate() : parseDay(s), label };
+    return { ts: dt.getTime(), day: dt.getMonth() === 11 ? dt.getDate() : parseDay(s), dateKey, label };
   }
 
   const fallbackDay = parseDay(s);
-  return { ts: 0, day: fallbackDay, label: dayLabel(fallbackDay) };
+  return { ts: 0, day: fallbackDay, dateKey: `${YEAR}-12-${pad(fallbackDay)}`, label: dayLabel(fallbackDay) };
 }
 
 const emptyState = () => ({ attendance: {}, hours: {} });
@@ -900,6 +902,7 @@ const SHEETS = {
         traineeIdx: t,
         rawOperatorLabel: op || "Sin ID",
         day: created.day,
+        dateKey: created.dateKey,
         createdAt: created.ts,
         createdLabel: created.label,
         type: r["erp criteria"] || issueKey || "Jira Incident",
@@ -1058,6 +1061,20 @@ function renderHeroRing() {
   if ($("legendPending")) $("legendPending").textContent = `${pending} pendientes`;
 }
 
+function updateExportButtonLabel() {
+  const btn = $("exportCsvBtn");
+  if (!btn) return;
+  const labels = {
+    attendance: "Exportar CSV (Asistencia)",
+    metrics: "Exportar CSV (Métricas)",
+    incidents: "Exportar CSV (Incidentes)",
+    audits: "Exportar CSV (Auditorías)",
+    quizzes: "Exportar CSV (Quizzes)",
+    summary: "Exportar CSV (Resumen)"
+  };
+  btn.textContent = labels[activeTab] || "Exportar CSV";
+}
+
 function setTab(tab) {
   activeTab = tab;
   document.querySelectorAll(".tab-btn").forEach(b => {
@@ -1066,6 +1083,7 @@ function setTab(tab) {
     b.setAttribute("aria-selected", on);
   });
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tab}`));
+  updateExportButtonLabel();
   renderTab(tab);
 }
 
@@ -1252,6 +1270,21 @@ function deduplicateMetricItems(items) {
   return [...dedupedMap.values()];
 }
 
+function getFilteredMetrics() {
+  const list = deduplicateMetricItems(suiteState.metrics.filter(isAllowedMetricRecord));
+  const catFilter = $("metricCategoryFilter")?.value || "ALL";
+  const dayFilter = $("metricDayFilter")?.value || "ALL";
+  const byDay = dayFilter === "ALL" ? list : list.filter(m => String(m.day) === String(dayFilter));
+  const filtered = catFilter === "ALL" ? byDay : byDay.filter(m => m.category === catFilter);
+  const search = normText($("metricSearch")?.value || "");
+  const matrixRows = filtered.filter(m => {
+    if (!search) return true;
+    const blob = normText(`${m.email || ""} ${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note || ""} ${dayLabel(m.day)}`);
+    return blob.includes(search);
+  });
+  return { list, catFilter, dayFilter, filtered, matrixRows };
+}
+
 function renderDailyImprovementChart(list) {
   const byDayMap = new Map();
   for (const item of list) {
@@ -1326,18 +1359,13 @@ function renderMetricsMatrix(items) {
 }
 
 function renderMetrics() {
-  const list = deduplicateMetricItems(suiteState.metrics.filter(isAllowedMetricRecord));
-  const catFilter = $("metricCategoryFilter")?.value || "ALL";
-  const dayFilter = $("metricDayFilter")?.value || "ALL";
+  const { list, catFilter, dayFilter, filtered, matrixRows } = getFilteredMetrics();
 
   const availableDays = [...new Set(list.map(m => Number(m.day)).filter(d => !Number.isNaN(d)))].sort((a, b) => a - b);
   if ($("metricDayFilter")) {
     $("metricDayFilter").innerHTML = `<option value="ALL">Todos los días</option>` +
       availableDays.map(d => `<option value="${d}" ${String(d) === String(dayFilter) ? "selected" : ""}>${esc(dayLabel(d))}</option>`).join("");
   }
-
-  const byDay = dayFilter === "ALL" ? list : list.filter(m => String(m.day) === String(dayFilter));
-  const filtered = catFilter === "ALL" ? byDay : byDay.filter(m => m.category === catFilter);
 
   const cats = [...new Set(list.map(m => m.category))];
   if ($("metricCategoryFilter")) {
@@ -1378,13 +1406,6 @@ function renderMetrics() {
       : `<div class="empty-state">Aún no hay métricas registradas.</div>`;
   }
 
-  const search = normText($("metricSearch")?.value || "");
-  const matrixRows = filtered.filter(m => {
-    if (!search) return true;
-    const blob = normText(`${m.email || ""} ${TRAINEES[m.traineeIdx] || ""} ${m.category} ${m.note || ""} ${dayLabel(m.day)}`);
-    return blob.includes(search);
-  });
-
   renderMetricsMatrix(matrixRows);
 }
 
@@ -1394,8 +1415,43 @@ function renderMetrics() {
 });
 
 /* =========================================================
-   INCIDENTES (RESUMEN POR TRAINEE EN TIEMPO REAL)
+   INCIDENTES (RESUMEN POR TRAINEE, FECHA REAL, FILTROS)
    ========================================================= */
+function getIncidentDateKey(inc) {
+  if (inc.dateKey) return inc.dateKey;
+  if (inc.createdAt) {
+    const dt = new Date(inc.createdAt);
+    if (!Number.isNaN(dt.getTime())) {
+      return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+    }
+  }
+  const d = Number(inc.day);
+  return Number.isNaN(d) ? "" : `${YEAR}-12-${pad(d)}`;
+}
+
+function getFilteredIncidents() {
+  const list = suiteState.incidents;
+  const selectedDay = $("incidentFilterDay")?.value || "ALL";
+  const selectedTrainee = $("incidentFilterTrainee")?.value || "ALL";
+  const selectedType = normText($("incidentFilterType")?.value || "ALL");
+
+  return list
+    .filter(i => {
+      if (selectedTrainee !== "ALL" && String(i.traineeIdx) !== selectedTrainee) return false;
+      if (selectedDay !== "ALL" && getIncidentDateKey(i) !== selectedDay) return false;
+      if (selectedType && selectedType !== "all") {
+        const blob = normText(`${i.type || ""} ${i.escalation || ""} ${i.description || ""}`);
+        if (!blob.includes(selectedType)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const tsDiff = (b.createdAt || 0) - (a.createdAt || 0);
+      if (tsDiff !== 0) return tsDiff;
+      return (b.day || 0) - (a.day || 0);
+    });
+}
+
 function renderIncidentTraineeSummary(list) {
   const summaryMap = new Map();
 
@@ -1462,6 +1518,24 @@ function renderIncidents() {
       : `<div class="empty-state">Sin incidentes registrados en la cohorte.</div>`;
   }
 
+  const daySelect = $("incidentFilterDay");
+  const currentDayFilter = daySelect?.value || "ALL";
+  if (daySelect) {
+    const dayMap = new Map();
+    for (const inc of list) {
+      const key = getIncidentDateKey(inc);
+      if (!key) continue;
+      if (!dayMap.has(key)) {
+        const parts = key.split("-");
+        const label = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : key;
+        dayMap.set(key, label);
+      }
+    }
+    const sortedDays = [...dayMap.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+    daySelect.innerHTML = `<option value="ALL">Todos los días</option>` +
+      sortedDays.map(([k, lbl]) => `<option value="${esc(k)}" ${k === currentDayFilter ? "selected" : ""}>${esc(lbl)}</option>`).join("");
+  }
+
   const typeSelect = $("incidentFilterType");
   const currentTypeFilter = typeSelect?.value || "ALL";
   if (typeSelect) {
@@ -1472,24 +1546,7 @@ function renderIncidents() {
       typeOptions.map(t => `<option value="${esc(t)}" ${t === currentTypeFilter ? "selected" : ""}>${esc(t)}</option>`).join("");
   }
 
-  const selectedType = normText($("incidentFilterType")?.value || "ALL");
-  const f = $("incidentFilterTrainee")?.value || "ALL";
-
-  const filtered = list
-    .filter(i => {
-      if (f !== "ALL" && String(i.traineeIdx) !== f) return false;
-      if (selectedType && selectedType !== "all") {
-        const blob = normText(`${i.type || ""} ${i.escalation || ""} ${i.description || ""}`);
-        if (!blob.includes(selectedType)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const tsDiff = (b.createdAt || 0) - (a.createdAt || 0);
-      if (tsDiff !== 0) return tsDiff;
-      return (b.day || 0) - (a.day || 0);
-    });
-
+  const filtered = getFilteredIncidents();
   if ($("incidentsLogCount")) $("incidentsLogCount").textContent = `${filtered.length} incidente(s)`;
   fillTable("#incidentsTable", 5, filtered.map(i => {
     const name = i.traineeIdx >= 0 && TRAINEES[i.traineeIdx]
@@ -1511,6 +1568,7 @@ function renderIncidents() {
   }), "No hay incidentes para mostrar.");
 }
 
+$("incidentFilterDay")?.addEventListener("change", renderIncidents);
 $("incidentFilterTrainee")?.addEventListener("change", renderIncidents);
 $("incidentFilterType")?.addEventListener("change", renderIncidents);
 
@@ -1761,7 +1819,7 @@ function buildImprovementAreaForTrainee({ attPct, p, a, mAvg, aAvg, qAvg, incCou
   };
 }
 
-function renderSummary() {
+function getSummaryRows() {
   const totalDays = ACTIVE_DAYS.length;
   const rows = TRAINEES.map((name, idx) => {
     let p = 0, a = 0, hrs = 0;
@@ -1795,7 +1853,7 @@ function renderSummary() {
     });
 
     return {
-      name, p, a, hrs: Number(hrs.toFixed(1)), attPct, mAvg, aAvg, qAvg, incCount, index, risk, improvement
+      name, p, a, totalDays, hrs: Number(hrs.toFixed(1)), attPct, mAvg, aAvg, qAvg, incCount, index, risk, improvement
     };
   });
 
@@ -1815,6 +1873,12 @@ function renderSummary() {
     if (rankDiff !== 0) return rankDiff;
     return getter(y) - getter(x) || x.name.localeCompare(y.name);
   });
+  return rows;
+}
+
+function renderSummary() {
+  const totalDays = ACTIVE_DAYS.length;
+  const rows = getSummaryRows();
 
   const indices = rows.map(r => r.index).filter(v => v != null);
   const attPcts = rows.map(r => r.attPct).filter(v => v != null);
@@ -1856,11 +1920,11 @@ function renderSummary() {
 $("summarySort")?.addEventListener("change", renderSummary);
 
 /* =========================================================
-   EVENTOS GLOBALES, EXPORTACIÓN Y ARRANQUE
+   EVENTOS GLOBALES, EXPORTACIÓN CONTEXTUAL Y ARRANQUE
    ========================================================= */
 const TAB_RENDERERS = { attendance: renderAttendance, metrics: renderMetrics, incidents: renderIncidents, audits: renderAudits, quizzes: renderQuizzes, summary: renderSummary };
 function renderTab(tab) { (TAB_RENDERERS[tab] || renderAttendance)(); }
-function renderAll() { renderHeroRing(); renderTab(activeTab); if (activeTab !== "attendance") renderAttendance(); }
+function renderAll() { renderHeroRing(); updateExportButtonLabel(); renderTab(activeTab); if (activeTab !== "attendance") renderAttendance(); }
 
 function populateSelects() {
   if ($("daySelect")) {
@@ -1954,21 +2018,135 @@ $("resetDayBtn")?.addEventListener("click", () => {
   syncSave(`Se limpió ${dayLabel(activeDay)}`);
 });
 
+const csvCell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+function downloadCsv(filename, headers, rows) {
+  const lines = [headers.map(csvCell).join(","), ...rows.map(r => r.map(csvCell).join(","))];
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 $("exportCsvBtn")?.addEventListener("click", () => {
-  const lines = [["New hire", ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (estado)`), ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (horas)`), "Total horas"].join(",")];
+  if (activeTab === "incidents") {
+    const filtered = getFilteredIncidents();
+    const dayTag = ($("incidentFilterDay")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
+    const typeTag = ($("incidentFilterType")?.value || "ALL").replace(/[^a-z0-9_-]+/gi, "_");
+    downloadCsv(
+      `incidentes_${dayTag}_${typeTag}.csv`,
+      ["Fecha", "New hire", "ERP Criteria", "Escalation", "SOP Violation", "Ticket", "Detalle"],
+      filtered.map(i => [
+        i.createdLabel || dayLabel(i.day),
+        i.traineeIdx >= 0 && TRAINEES[i.traineeIdx] ? TRAINEES[i.traineeIdx] : (i.rawOperatorLabel || "Desconocido"),
+        i.type || "",
+        i.escalation || "",
+        i.sopViolation || parseSopViolation(i.severity),
+        i.issueKey || extractIssueKey(i.description),
+        i.description || ""
+      ])
+    );
+    toast(`CSV de incidentes exportado (${filtered.length} filas)`);
+    return;
+  }
+
+  if (activeTab === "metrics") {
+    const { matrixRows } = getFilteredMetrics();
+    const rows = deduplicateMetricItems(matrixRows);
+    const dayTag = $("metricDayFilter")?.value || "ALL";
+    downloadCsv(
+      `metricas_dic_${dayTag}.csv`,
+      ["Día", "Correo", ...METRIC_MATRIX_COLUMNS.map(c => c.header), "Score (0-100)"],
+      rows.map(m => [
+        dayLabel(m.day),
+        m.email || (TRAINEES[m.traineeIdx] || "—"),
+        ...METRIC_MATRIX_COLUMNS.map(c => m.matrixValues?.[c.key] ?? "—"),
+        m.score ?? ""
+      ])
+    );
+    toast(`CSV de métricas exportado (${rows.length} filas)`);
+    return;
+  }
+
+  if (activeTab === "audits") {
+    downloadCsv(
+      `auditorias_${YEAR}_12.csv`,
+      ["Día", "New hire", "Proceso", "Calificación", "Estado", "Observaciones"],
+      suiteState.audits.map(x => [
+        dayLabel(x.day),
+        TRAINEES[x.traineeIdx] || "—",
+        x.process,
+        x.score,
+        x.score >= PASS_AUDIT ? "Aprobado" : "Refuerzo",
+        x.note || ""
+      ])
+    );
+    toast(`CSV de auditorías exportado (${suiteState.audits.length} filas)`);
+    return;
+  }
+
+  if (activeTab === "quizzes") {
+    downloadCsv(
+      `quizzes_${YEAR}_12.csv`,
+      ["Día", "New hire", "Correo", "Tema", "Calificación", "Estado"],
+      suiteState.quizzes.map(x => {
+        const ev = evaluateQuizItem(x);
+        return [
+          dayLabel(x.day),
+          TRAINEES[x.traineeIdx] || "Correo no identificado",
+          ev.email || "",
+          x.topic,
+          x.score,
+          ev.statusLabel
+        ];
+      })
+    );
+    toast(`CSV de quizzes exportado (${suiteState.quizzes.length} filas)`);
+    return;
+  }
+
+  if (activeTab === "summary") {
+    const rows = getSummaryRows();
+    downloadCsv(
+      `resumen_general_${YEAR}_12.csv`,
+      ["New hire", "Asistencia %", "Asistió", "Días", "Faltas", "Total h", "Métricas", "Auditorías", "Quizzes", "Incidentes", "Índice", "Estatus", "Área principal de mejora", "Detalle"],
+      rows.map(r => [
+        r.name,
+        r.attPct == null ? "" : `${r.attPct}%`,
+        r.p,
+        r.totalDays,
+        r.a,
+        r.hrs,
+        r.mAvg ?? "",
+        r.aAvg ?? "",
+        r.qAvg ?? "",
+        r.incCount,
+        r.index ?? "",
+        r.risk[0],
+        r.improvement.area,
+        r.improvement.detail
+      ])
+    );
+    toast(`CSV de resumen exportado (${rows.length} filas)`);
+    return;
+  }
+
+  const lines = [["New hire", ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (estado)`), ...ACTIVE_DAYS.map(d => `${dayLabel(d)} (horas)`), "Total horas"].map(csvCell).join(",")];
   TRAINEES.forEach((name, idx) => {
     let sum = 0;
     const sts = ACTIVE_DAYS.map(d => getStatus(d, idx));
     const hrs = ACTIVE_DAYS.map(d => { const h = effectiveHours(d, idx); sum += h; return h; });
-    lines.push([`"${name.replace(/"/g, '""')}"`, ...sts, ...hrs, Number(sum.toFixed(1))].join(","));
+    lines.push([name, ...sts, ...hrs, Number(sum.toFixed(1))].map(csvCell).join(","));
   });
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `new_hire_serve_${YEAR}_12.csv`;
+  a.download = `asistencia_new_hire_serve_${YEAR}_12.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
-  toast("CSV exportado");
+  toast("CSV de asistencia exportado");
 });
 
 /* =========================================================
