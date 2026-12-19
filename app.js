@@ -807,15 +807,22 @@ function parseCsv(text, opts = {}) {
   if (!rawRows.length) return [];
 
   if (opts.headerlessIncidents && isHeaderlessIncidentsCsv(text)) {
-    return rawRows.map(r => ({
-      "operator id": (r[0] ?? "").trim(),
-      creada: (r[1] ?? "").trim(),
-      clave: (r[2] ?? "").trim(),
-      "erp criteria": (r[3] ?? "").trim(),
-      "sop violation": (r[4] ?? "").trim()
-    }));
+    return rawRows.map(r => {
+      const hasColF = r.length >= 6 && /^(yes|no|si|sí|true|false|1|0)$/i.test(String(r[5] || "").trim());
+      return {
+        "operator id": (r[0] ?? "").trim(),
+        creada: (r[1] ?? "").trim(),
+        clave: (r[2] ?? "").trim(),
+        "erp criteria": (r[3] ?? "").trim(),
+        "escalation [deprecated]": hasColF ? (r[4] ?? "").trim() : "",
+        "sop violation": hasColF ? (r[5] ?? "").trim() : (r[4] ?? "").trim()
+      };
+    });
   }
 
+  const headers = rawRows[0].map(h => h.trim().toLowerCase());
+  return rawRows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
   const headers = rawRows[0].map(h => h.trim().toLowerCase());
   return rawRows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
