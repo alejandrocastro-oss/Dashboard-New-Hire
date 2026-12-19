@@ -347,6 +347,17 @@ function parseHours(raw) {
   return !Number.isNaN(n) && n > 0 && n <= 24 ? Number(n.toFixed(2)) : null;
 }
 
+function computeHoursFromArrival(timeStr) {
+  if (!timeStr) return null;
+  const m = String(timeStr).trim().match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?/);
+  if (!m) return null;
+  const arrivalSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0);
+  const clampedArrival = Math.max(SHIFT_START, arrivalSec);
+  const diffHours = (SHIFT_END - clampedArrival) / 3600;
+  if (diffHours <= 0) return 0;
+  return Number(Math.min(MAX_HOURS, diffHours).toFixed(1));
+}
+
 function parseDay(raw) {
   if (!raw) return defaultDay();
   if (raw instanceof Date && !Number.isNaN(raw)) {
@@ -707,7 +718,10 @@ const getTime = (day, idx) => state.attendance[day]?.[idx]?.time || null;
 const getHours = (day, idx) => state.hours[day]?.[idx] ?? null;
 const effectiveHours = (day, idx) => {
   const h = getHours(day, idx);
-  return h != null ? h : (getStatus(day, idx) === "present" ? MAX_HOURS : 0);
+  if (h != null) return h;
+  if (getStatus(day, idx) !== "present") return 0;
+  const fromTime = computeHoursFromArrival(getTime(day, idx));
+  return fromTime != null ? fromTime : MAX_HOURS;
 };
 
 function applyAttendanceRecord(day, idx, status, customTime = null, hours = null, shouldRender = true) {
